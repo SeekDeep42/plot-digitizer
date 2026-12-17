@@ -1,0 +1,402 @@
+import { alignAxes } from './calibration.js';
+import { pickPlotPoints } from './picking.js';
+import { detectPlotMarkers } from './markers.js';
+import { groupPlotPoints } from './grouping.js';
+import { detectPlotTicks } from './ticks.js';
+import { extractPlotSeries } from './workflow.js';
+import { writeFileSync } from 'node:fs';
+
+export const inject = ['tools'];
+
+const TICK_SCHEMA = {
+  type: 'array',
+  items: { type: 'array', items: { type: 'number' } },
+};
+
+// Harness accepts a subset of JSON Schema. The implementations enforce these
+// array lengths and numeric ranges and report detailed input errors.
+const REGION_SCHEMA = {
+  type: 'array',
+  items: { type: 'integer' },
+  description: 'Optional [x0, y0, x1, y1] half-open pixel rectangle to restrict marker detection.',
+};
+
+function num(value, digits = 6) {
+  return Number(Number(value).toPrecision(digits)).toString().replace('e+', 'e');
+}
+
+function renderResult(_args, result) {
+  const lines = [
+    `Plot axes: ${result.quality.toUpperCase()}.`,
+    `x (${result.x.scale}): ${result.x.equation}`,
+    `  ${result.x.n_ticks} ticks; RMSE ${num(result.x.rmse_px)} px; max ${num(result.x.max_abs_px)} px; R2 ${num(result.x.r2, 8)}`,
+    `y (${result.y.scale}): ${result.y.equation}`,
+    `  ${result.y.n_ticks} ticks; RMSE ${num(result.y.rmse_px)} px; max ${num(result.y.max_abs_px)} px; R2 ${num(result.y.r2, 8)}`,
+  ];
+  for (const item of result.mapped.slice(0, 30)) {
+    lines.push(`pixel [${num(item.pixel[0], 8)}, ${num(item.pixel[1], 8)}] -> [${num(item.value[0], 8)}, ${num(item.value[1], 8)}]`);
+  }
+  if (result.mapped.length > 30) lines.push(`... ${result.mapped.length - 30} more mapped points in the structured result`);
+  if (result.warnings.length > 0) lines.push(`Review: ${result.warnings.join('; ')}`);
+  else lines.push('All tick residuals are within tolerance.');
+  return [{ type: 'text', text: lines.join('\n') }];
+}
+
+function renderPicks(_args, result) {
+  const lines = [
+    `Picked points: ${result.quality.toUpperCase()} — ${result.n_points} points in ${result.n_series} series.`,
+  ];
+  for (const series of result.series) {
+    lines.push(`${series.name}: x ${num(series.x_min, 8)}..${num(series.x_max, 8)}, y ${num(series.y_min, 8)}..${num(series.y_max, 8)}`);
+    if (series.warnings.length > 0) lines.push(`  review: ${series.warnings.join('; ')}`);
+  }
+  if (result.csv_path) lines.push(`CSV written to ${result.csv_path} (${result.n_points} data rows).`);
+  else lines.push('Pass csv_path to write the tidy CSV, or use the csv field in the structured result.');
+  const preview = result.series.flatMap(series => series.points.map(point => ({ name: series.name, ...point })));
+  for (const item of preview.slice(0, 12)) {
+    lines.push(`${item.name}: pixel [${num(item.pixel[0], 8)}, ${num(item.pixel[1], 8)}] -> x=${num(item.x, 8)}, y=${num(item.y, 8)}`);
+  }
+  if (preview.length > 12) lines.push(`... ${preview.length - 12} more rows in CSV/result`);
+  return [{ type: 'text', text: lines.join('\n') }];
+}
+
+function renderMarkers(_args, result) {
+  const lines = [
+    `Marker candidates: ${result.n_candidates} from a ${result.width} × ${result.height} px image.`,
+  ];
+  if (result.n_candidates > 0) {
+    lines.push(`candidate_pixels: ${JSON.stringify(result.points)}`);
+    lines.push('Review the candidates visually before grouping or exporting.');
+  }
+  for (const warning of result.warnings) lines.push(`Review: ${warning}`);
+  return [{ type: 'text', text: lines.join('\n') }];
+}
+
+function renderGroups(_args, result) {
+  const lines = [
+    `Grouped points: ${result.quality.toUpperCase()} — ${result.n_points} points in ${result.n_series} series.`,
+    `Series are matched in top-to-bottom order at mid-x; degree ${result.degree}, ${result.restarts} restarts.`,
+  ];
+  for (const series of result.series) {
+    const tail = series.warnings.length > 0 ? ` — review: ${series.warnings.join('; ')}` : '';
+    lines.push(`${series.name}: ${series.n_points} points, fit RMSE ${num(series.rmse_px, 5)} px${tail}`);
+    lines.push(`  points=${JSON.stringify(series.points)}`);
+  }
+  for (const warning of result.warnings) lines.push(`Review: ${warning}`);
+  lines.push('Check the group order visually before passing these series to pick_plot_points.');
+  return [{ type: 'text', text: lines.join('\n') }];
+}
+
+function renderTicks(_args, result) {
+  const { left, top, right, bottom } = result.frame_px;
+  const lines = [
+    `Tick candidates: ${result.quality.toUpperCase()} — ${result.n_x_ticks} x ticks, ${result.n_y_ticks} y ticks.`,
+    `frame_px: left ${num(left, 8)}, top ${num(top, 8)}, right ${num(right, 8)}, bottom ${num(bottom, 8)}`,
+    `x_ticks_px: ${JSON.stringify(result.x_ticks_px.map(value => Number(num(value, 10))))}`,
+    `y_ticks_px: ${JSON.stringify(result.y_ticks_px.map(value => Number(num(value, 10))))}`,
+    'The candidate arrays include frame edges. Verify which positions have labels before calling align_plot_axes.',
+  ];
+  for (const warning of result.warnings) lines.push(`Review: ${warning}`);
+  return [{ type: 'text', text: lines.join('\n') }];
+}
+
+function renderExtract(_args, result) {
+  const lines = [
+    `Extracted series: ${result.quality.toUpperCase()} — ${result.n_points} points in ${result.n_series} series from ${result.n_candidates} marker candidates.`,
+  ];
+  for (const series of result.series) {
+    lines.push(`${series.name}: ${series.n_points} points — x ${num(series.x_min, 8)}..${num(series.x_max, 8)}, y ${num(series.y_min, 8)}..${num(series.y_max, 8)}, curve fit RMSE ${num(series.curve_fit_rmse_px, 5)} px`);
+    for (const warning of series.warnings) lines.push(`  review: ${warning}`);
+  }
+  if (result.csv_path) lines.push(`CSV written to ${result.csv_path} (${result.n_points} data rows).`);
+  for (const warning of result.warnings) lines.push(`Review: ${warning}`);
+  if (result.n_points === 0) lines.push('No data points were available to export.');
+  else lines.push('The numeric series and CSV text are in the structured result; review the grouping before relying on it.');
+  return [{ type: 'text', text: lines.join('\n') }];
+}
+
+export function apply(ctx) {
+  ctx.effect(() => ctx.tools.register({
+    name: 'align_plot_axes',
+    description: 'Fit a linear or log plot-axis calibration from tick centres, report pixel residuals, and optionally convert pixel coordinates to data values. Supply at least three widely spaced ticks per axis when possible; this tool computes the calibration but does not detect ticks in an image.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['x_ticks', 'y_ticks'],
+      properties: {
+        x_ticks: { ...TICK_SCHEMA, description: 'Horizontal-axis ticks as [pixel_x, data_x] pairs; include every labelled tick you can measure.' },
+        y_ticks: { ...TICK_SCHEMA, description: 'Vertical-axis ticks as [pixel_y, data_y] pairs. Pixel y normally increases downward, so its fitted slope will normally be negative.' },
+        x_scale: { type: 'string', enum: ['linear', 'log'], default: 'linear', description: 'Horizontal-axis scale; log means base-10 log.' },
+        y_scale: { type: 'string', enum: ['linear', 'log'], default: 'linear', description: 'Vertical-axis scale; log means base-10 log.' },
+        tolerance_px: { type: 'number', default: 1, description: 'Maximum acceptable RMSE and worst residual per axis, in source pixels. Default 1.' },
+        pixels_to_convert: {
+          type: 'array',
+          description: 'Optional [pixel_x, pixel_y] pairs to convert after fitting.',
+          items: { type: 'array', items: { type: 'number' } },
+        },
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: renderResult,
+    },
+    host: 'independent',
+    isConcurrencySafe: () => true,
+    timeoutMs: 5000,
+    presentCall: () => ({ card: 'generic', title: 'Align plot axes', kind: 'other' }),
+    execute(args) {
+      try {
+        return Promise.resolve(alignAxes(args));
+      } catch (error) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
+    },
+  }));
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'pick_plot_points',
+    description: 'Convert picked source-image pixels into calibrated data rows using the fitted axes, optionally sort by x, check monotonicity, and write a tidy CSV. Call align_plot_axes first and pass its x/y calibration fields; this tool converts supplied picks but does not choose pixels.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['calibration', 'series'],
+      properties: {
+        calibration: {
+          type: 'object',
+          additionalProperties: true,
+          required: ['x', 'y'],
+          description: 'The x and y fit objects returned by align_plot_axes (only scale, slope, and intercept are required).',
+          properties: {
+            x: {
+              type: 'object', additionalProperties: true, required: ['slope', 'intercept'],
+              properties: {
+                scale: { type: 'string', enum: ['linear', 'log'] },
+                slope: { type: 'number' },
+                intercept: { type: 'number' },
+              },
+            },
+            y: {
+              type: 'object', additionalProperties: true, required: ['slope', 'intercept'],
+              properties: {
+                scale: { type: 'string', enum: ['linear', 'log'] },
+                slope: { type: 'number' },
+                intercept: { type: 'number' },
+              },
+            },
+          },
+        },
+        series: {
+          type: 'array',
+          description: 'Picked series, each with a name and source-image [pixel_x, pixel_y] points.',
+          items: {
+            type: 'object', additionalProperties: false, required: ['name', 'points'],
+            properties: {
+              name: { type: 'string' },
+              points: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
+            },
+          },
+        },
+        sort_by_x: { type: 'boolean', default: true, description: 'Sort picks by calibrated x ascending; default true.' },
+        monotonic_check: { type: 'string', enum: ['none', 'increasing', 'decreasing'], default: 'none', description: 'Optional y-monotonicity check in sorted x order.' },
+        csv_path: { type: 'string', description: 'Optional absolute path for writing the tidy CSV columns series,x,y,pixel_x,pixel_y.' },
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: renderPicks,
+    },
+    host: 'independent',
+    isConcurrencySafe: args => args.csv_path === undefined,
+    timeoutMs: 5000,
+    presentCall: () => ({ card: 'generic', title: 'Convert picked pixels to data', kind: 'other' }),
+    execute(args) {
+      try {
+        const result = pickPlotPoints(args);
+        if (args.csv_path !== undefined) {
+          if (typeof args.csv_path !== 'string' || args.csv_path.trim() === '') throw new Error('csv_path must be a non-empty string');
+          if (!args.csv_path.startsWith('/')) throw new Error('csv_path must be an absolute path');
+          writeFileSync(args.csv_path, result.csv, 'utf8');
+          result.csv_path = args.csv_path;
+        }
+        return Promise.resolve(result);
+      } catch (error) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
+    },
+  }));
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'detect_plot_markers',
+    description: 'Suggest source-pixel centres of filled circular data markers in a plot PNG. Uses a Euclidean distance transform to suppress thin curves, ticks and text; returns uncalibrated candidates for review. It does not fit axes, group points into series, or read labels.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['image_path'],
+      properties: {
+        image_path: { type: 'string', description: 'Absolute path to a PNG plot image.' },
+        darkness_threshold: { type: 'number', default: 100, description: 'Darkness 0–255 above which a pixel is foreground; default 100.' },
+        min_radius: { type: 'number', default: 2.2, description: 'Minimum distance-transform radius of a marker disk, in source pixels; default 2.2. Raise it to reject smaller blobs.' },
+        refine_radius: { type: 'number', default: 2.5, description: 'Radius of the intensity-weighted centroid refinement in source pixels; default 2.5.' },
+        min_separation: { type: 'number', default: 2.5, description: 'Minimum centre distance between accepted candidates, in source pixels; default 2.5.' },
+        region: REGION_SCHEMA,
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: renderMarkers,
+    },
+    host: 'independent',
+    isConcurrencySafe: () => true,
+    timeoutMs: 5000,
+    presentCall: () => ({ card: 'generic', title: 'Suggest plot marker centres', kind: 'other' }),
+    execute(args) {
+      try {
+        return Promise.resolve(detectPlotMarkers(args));
+      } catch (error) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
+    },
+  }));
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'group_plot_points',
+    description: 'Assign unordered source-pixel marker candidates to smooth plot series and match names top-to-bottom at mid-x. Fits a small polynomial mixture with deterministic restarts, sorts each group by pixel x, and reports curve-fit residuals and monotonicity warnings. It does not calibrate or export rows.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['points', 'series_names'],
+      properties: {
+        points: {
+          type: 'array',
+          items: { type: 'array', items: { type: 'number' } },
+          description: 'Unordered [pixel_x, pixel_y] marker candidates, for example the points returned by detect_plot_markers.',
+        },
+        series_names: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Unique series names in top-to-bottom order at mid-x. Names are matched to the fitted curves in that order.',
+        },
+        degree: { type: 'integer', description: 'Polynomial degree (1–6) used for each track; omit to choose automatically (up to 4).' },
+        restarts: { type: 'integer', default: 32, description: 'Deterministic clustering restarts (1–128); default 32.' },
+        max_iterations: { type: 'integer', default: 80, description: 'Maximum assignment/refit iterations per restart (1–500); default 80.' },
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: renderGroups,
+    },
+    host: 'independent',
+    isConcurrencySafe: () => true,
+    timeoutMs: 5000,
+    presentCall: () => ({ card: 'generic', title: 'Group marker candidates into plot series', kind: 'other' }),
+    execute(args) {
+      try {
+        return Promise.resolve(groupPlotPoints(args));
+      } catch (error) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
+    },
+  }));
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'detect_plot_ticks',
+    description: 'Locate an upright dark-on-light plot frame and its inward or outward tick stems in a PNG. Returns candidate tick-centre pixel positions for the bottom and left axes plus the frame box; read the labels yourself and pair these centres with data values for align_plot_axes. It does not OCR labels or choose axis scales.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['image_path'],
+      properties: {
+        image_path: { type: 'string', description: 'Absolute path to a PNG plot image with ticks along the bottom and left frame.' },
+        darkness_threshold: { type: 'number', default: 100, description: 'Darkness 0–255 above which a pixel is foreground; default 100.' },
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: renderTicks,
+    },
+    host: 'independent',
+    isConcurrencySafe: () => true,
+    timeoutMs: 5000,
+    presentCall: () => ({ card: 'generic', title: 'Suggest plot tick centres', kind: 'other' }),
+    execute(args) {
+      try {
+        return Promise.resolve(detectPlotTicks(args));
+      } catch (error) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
+    },
+  }));
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'extract_plot_series',
+    description: 'One-call fast path: detect circular markers in a PNG, group them into named top-to-bottom series, convert the centres through an existing axis calibration, and optionally write tidy CSV. Returns per-series numeric points and quality warnings. Review the grouping before relying on the output.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['image_path', 'calibration', 'series_names'],
+      properties: {
+        image_path: { type: 'string', description: 'Absolute path to a PNG plot image.' },
+        calibration: {
+          type: 'object',
+          additionalProperties: true,
+          required: ['x', 'y'],
+          description: 'The x and y fit objects returned by align_plot_axes (only scale, slope, and intercept are required).',
+          properties: {
+            x: {
+              type: 'object', additionalProperties: true, required: ['slope', 'intercept'],
+              properties: {
+                scale: { type: 'string', enum: ['linear', 'log'] },
+                slope: { type: 'number' },
+                intercept: { type: 'number' },
+              },
+            },
+            y: {
+              type: 'object', additionalProperties: true, required: ['slope', 'intercept'],
+              properties: {
+                scale: { type: 'string', enum: ['linear', 'log'] },
+                slope: { type: 'number' },
+                intercept: { type: 'number' },
+              },
+            },
+          },
+        },
+        series_names: {
+          type: 'array', items: { type: 'string' },
+          description: 'Unique series names in top-to-bottom order at mid-x.',
+        },
+        region: REGION_SCHEMA,
+        darkness_threshold: { type: 'number', default: 100, description: 'Darkness 0–255 above which a pixel is foreground; default 100.' },
+        min_radius: { type: 'number', default: 2.2, description: 'Minimum distance-transform radius of a marker disk in source pixels; default 2.2.' },
+        refine_radius: { type: 'number', default: 2.5, description: 'Intensity-centroid refinement radius in source pixels; default 2.5.' },
+        min_separation: { type: 'number', default: 2.5, description: 'Minimum centre distance between accepted candidates in source pixels; default 2.5.' },
+        degree: { type: 'integer', description: 'Polynomial degree (1–6) per series; omit to choose automatically (up to 4).' },
+        restarts: { type: 'integer', default: 32, description: 'Deterministic grouping restarts (1–128); default 32.' },
+        max_iterations: { type: 'integer', default: 80, description: 'Maximum grouping iterations per restart (1–500); default 80.' },
+        monotonic_check: { type: 'string', enum: ['none', 'increasing', 'decreasing'], default: 'none', description: 'Optional data-y monotonicity check in sorted x order.' },
+        csv_path: { type: 'string', description: 'Optional absolute path for writing tidy CSV columns series,x,y,pixel_x,pixel_y.' },
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: renderExtract,
+    },
+    host: 'independent',
+    isConcurrencySafe: args => args.csv_path === undefined,
+    timeoutMs: 5000,
+    presentCall: () => ({ card: 'generic', title: 'Extract calibrated plot series', kind: 'other' }),
+    execute(args) {
+      try {
+        const result = extractPlotSeries(args);
+        if (args.csv_path !== undefined && result.n_points > 0) {
+          if (typeof args.csv_path !== 'string' || args.csv_path.trim() === '') throw new Error('csv_path must be a non-empty string');
+          if (!args.csv_path.startsWith('/')) throw new Error('csv_path must be an absolute path');
+          writeFileSync(args.csv_path, result.csv, 'utf8');
+          result.csv_path = args.csv_path;
+        }
+        return Promise.resolve(result);
+      } catch (error) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
+    },
+  }));
+}

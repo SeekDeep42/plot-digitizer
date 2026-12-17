@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "PlotDigitizer",
+    "description": "PlotDigitizer extracts calibrated data from PNG plots and exports CSV in DeepSeek Harness."
+  }
+}
