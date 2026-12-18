@@ -29,6 +29,30 @@ test('exact Euclidean distance transform matches a brute-force reference', () =>
   }
 });
 
+test('distance transform remains exact for varied foreground runs and image boundaries', () => {
+  let seed = 321;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  for (const [width, height] of [[1, 1], [1, 13], [17, 1], [7, 11], [14, 9]]) {
+    for (const density of [0, 0.05, 0.25, 0.5, 0.9, 1]) {
+      const mask = Uint8Array.from({ length: width * height }, () => random() < density ? 1 : 0);
+      const actual = squaredDistanceTransform(mask, width, height);
+      const expected = new Float64Array(mask.length);
+      for (let i = 0; i < mask.length; i++) {
+        let nearest = 1e20; // Preserve the existing all-foreground sentinel.
+        for (let j = 0; j < mask.length; j++) {
+          if (!mask[j]) nearest = Math.min(nearest,
+            (i % width - j % width) ** 2 + (Math.floor(i / width) - Math.floor(j / width)) ** 2);
+        }
+        expected[i] = nearest;
+      }
+      assert.deepEqual(actual, expected, `${width}x${height}, density ${density}`);
+    }
+  }
+});
+
 test('detects all 69 validated circular markers with subpixel centres', () => {
   const result = detectPlotMarkers({ image_path: fixturePath });
   assert.equal(result.quality, 'pass');

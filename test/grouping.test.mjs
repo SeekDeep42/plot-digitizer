@@ -27,6 +27,9 @@ test('recovers the three validated temperature series exactly from unordered can
   assert.deepEqual(result.series.map(series => series.name), names);
   assert.deepEqual(result.series.map(series => series.n_points), [30, 20, 19]);
   assert.ok(result.series.every(series => series.monotonic_violations === 0));
+  // Preserve the original fitted residuals, not just the series assignments.
+  const baselineRmse = [0.8205944277871587, 0.3207235341313813, 0.38892239306590026];
+  assert.ok(result.series.every((series, i) => Math.abs(series.rmse_px - baselineRmse[i]) < 1e-10));
 
   for (let i = 0; i < expected.series.length; i++) {
     const got = new Set(result.series[i].points.map(pointKey));
