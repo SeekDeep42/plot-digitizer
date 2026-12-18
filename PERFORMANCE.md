@@ -146,3 +146,34 @@ fixture extraction. Permanent tests also check the transform against brute
 force for varying image sizes/densities and retain the original grouping fit
 RMSE. All 43 tests passed. These measurements are local computation, not live
 DeepSeek Harness or LLM wall-clock latency.
+
+## Follow-up: reduce LLM coordination with independent tool calls
+
+The existing structured outputs allow Harness programmatic tool calling (PTC)
+to retain tick arrays, candidate points, fits, and grouped points in the agent
+environment. The agent can pass them directly between independently registered
+tools and inspect only compact summaries. The tool descriptions prompt this
+behavior; the README shows an optional PTC recipe. No numerical logic,
+tool schema, composition function, or default execution behavior changed.
+
+On the 69-point fixture, direct execution of the five registered tools
+returned a CSV byte-for-byte identical to the existing extraction workflow
+(30/20/19 points, PASS). The same five tool executions can be organized into
+three program calls, with visual checks as needed. No point arrays need to
+be transcribed into model-produced arguments.
+
+| Payload proxy | Characters |
+|---|---:|
+| Standard text renderings of the five standalone tool results | 5,043 |
+| Compact summary objects, serialized as JSON | 1,278 |
+| Reduction in result-text proxy | 74.7% |
+| Coordinate/series arrays avoided in model-generated arguments | 2,732 |
+
+This comparison excludes program text, tool metadata, prompts, image/overlay
+inspection, and PTC inspection-format overhead. It is a local payload proxy,
+not a token count or live LLM latency benchmark. The older convenience
+extraction path remains available; the comparison is against using the
+standalone tools directly. PTC availability depends on the installed Harness
+version and session configuration. The model still needs to verify axis
+labels, marker coverage and group identities. A real end-to-end timing
+comparison requires a Harness session trace for each mode.

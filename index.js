@@ -160,7 +160,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'pick_plot_points',
-    description: 'Convert picked source-image pixels into calibrated data rows using the fitted axes, optionally sort by x, check monotonicity, and write a tidy CSV. Call align_plot_axes first and pass its x/y calibration fields; this tool converts supplied picks but does not choose pixels.',
+    description: 'Convert picked source-image pixels into calibrated data rows using the fitted axes, optionally sort by x, check monotonicity, and write a tidy CSV. Call align_plot_axes first and pass its x/y calibration fields; this tool converts supplied picks but does not choose pixels. In programmatic tool calling, pass the fit and named point arrays directly; inspect counts, ranges and warnings, not the full CSV.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -232,7 +232,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'detect_plot_markers',
-    description: 'Suggest source-pixel centres of filled circular data markers in a raster plot. Uses a Euclidean distance transform to suppress thin curves, ticks and text; returns uncalibrated candidates for review. It does not fit axes, group points into series, or read labels.',
+    description: 'Suggest source-pixel centres of filled circular data markers in a raster plot. Uses a Euclidean distance transform to suppress thin curves, ticks and text; returns uncalibrated candidates for review. It does not fit axes, group points into series, or read labels. In programmatic tool calling, retain result.points for the next tool instead of inspecting or transcribing the full array.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -265,7 +265,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'group_plot_points',
-    description: 'Assign unordered source-pixel marker candidates to smooth plot series and match names top-to-bottom at mid-x. Fits a small polynomial mixture with deterministic restarts, sorts each group by pixel x, and reports curve-fit residuals and monotonicity warnings. It does not calibrate or export rows.',
+    description: 'Assign unordered source-pixel marker candidates to smooth plot series and match names top-to-bottom at mid-x. Fits a small polynomial mixture with deterministic restarts, sorts each group by pixel x, and reports curve-fit residuals and monotonicity warnings. It does not calibrate or export rows. Verify series order and candidate coverage together; inspect targeted diagnostics if review is needed. In programmatic tool calling, pass series.map(({name, points}) => ({name, points})) directly to the next tool.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -305,7 +305,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'detect_plot_ticks',
-    description: 'Locate an upright dark-on-light plot frame and its inward or outward tick stems in a raster image. Returns candidate tick-centre pixel positions for the bottom and left axes plus the frame box; read the labels and pair these centres with data values for extract_plot_series (axis_ticks) or align_plot_axes. It does not OCR labels or choose axis scales.',
+    description: 'Locate an upright dark-on-light plot frame and its inward or outward tick stems in a raster image. Returns candidate tick-centre pixel positions for the bottom and left axes plus the frame box; read the labels and pair these centres with data values for extract_plot_series (axis_ticks) or align_plot_axes. It does not OCR labels or choose axis scales. Inspect the source image for labelled ticks, axis scales, plot type and series order; avoid manually remeasuring detected geometry unless it is uncertain. In programmatic tool calling, retain the tick arrays and pair verified values by index.',
     parameters: {
       type: 'object',
       additionalProperties: false,
