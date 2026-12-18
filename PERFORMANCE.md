@@ -33,16 +33,16 @@ exactly the final 69 markers and stays stable through `2.6`.
 | `b107048` | `detect_plot_ticks` frame/tick-stem detector | manual frame scanning and tick-centroid extraction |
 | `852da4e` | `extract_plot_series` composition | copying grouped points into `pick_plot_points` |
 
-The shortest workflow is now three model calls:
+The initial optimized workflow used three model calls:
 
 1. `detect_plot_ticks` — frame and tick-centre suggestions.
 2. `align_plot_axes` — pairs those centres with the values you read from labels.
 3. `extract_plot_series` — detected markers → grouped series → calibrated rows → CSV.
 
-## After: microbenchmark
+## Initial optimized workflow: microbenchmark
 
 `npm run benchmark` runs the measured path, after three warm-up calls, on the
-399 × 286 fixture `test/fixtures/13.2.png`. Latest run (median of 21 calls):
+399 × 286 fixture `test/fixtures/13.2.png`. Initial run (median of 21 calls):
 
 | Operation | Median | p90 |
 |---|---:|---:|
@@ -72,3 +72,34 @@ time, so it should not be presented as a new end-to-end wall-clock time.
 - `npm test` covers the full fixture workflow, threshold stability, tick
   calibration, grouping stability, invalid inputs, CSV output, and tool
   registration.
+
+## Follow-up: targeted latency optimization (2026-12-18)
+
+Frame detection used to calculate median darkness for *every* row and column
+even though the frame-position refinement uses only the ±4 pixel windows
+around its four peaks. Lazy evaluation of these same medians removes this
+unnecessary work without changing the mask, medians, weighting, or ticks.
+
+Paired benchmark on Node 24.24.0, pngjs 7.0.0; alternating before/after calls
+after eight warm-ups each (31 samples, 15 for 4×). Larger images are
+nearest-neighbor enlargements of the same fixture, not independent plots.
+
+| Operation | Before median | After median | Reduction |
+|---|---:|---:|---:|
+| Tick detection, decoded 399 × 286 | 13.852 ms | 1.762 ms | 87.3% |
+| Tick detection, decoded 798 × 572 | 48.332 ms | 6.254 ms | 87.1% |
+| Tick detection, decoded 1596 × 1144 | 168.454 ms | 20.292 ms | 88.0% |
+| Tick detection, PNG path | 16.053 ms | 5.251 ms | 67.3% |
+| Full computation, two PNG reads | 26.739 ms | 16.544 ms | 38.1% |
+
+The pre/post tick results are exactly equal at all three image sizes.
+The full workflow reproduces the same series, warnings and CSV.
+
+The historical manual run suggests model/tool coordination is a much larger
+wall-clock bottleneck than JavaScript arithmetic. The optional `axis_ticks` argument to `extract_plot_series`
+now fits the verified tick pairs before extraction, so the normal workflow
+requires two plugin calls (`detect_plot_ticks` and `extract_plot_series`)
+rather than three; the separate `align_plot_axes` path remains available.
+The inline mode returns the full calibration for review. No live DeepSeek
+Harness model latency was measured, so the call-count reduction is not a
+measured end-to-end wall-time reduction.

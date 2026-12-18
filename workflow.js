@@ -1,16 +1,23 @@
 // One-call composition of marker detection, grouping, calibration and export.
+import { alignAxes } from './calibration.js';
 import { CSV_HEADER, normaliseCalibration, pickPlotPoints } from './picking.js';
 import { detectPlotMarkers } from './markers.js';
 import { groupPlotPoints } from './grouping.js';
 
 /**
  * Detect circular markers, group them into named top-to-bottom series, convert
- * them through the supplied calibration, and return tidy CSV plus series data.
+ * them through a supplied or inline-fitted calibration, and return tidy CSV plus series data.
  */
 export function extractPlotSeries(args) {
+  const inline = args.axis_ticks !== undefined;
+  if (inline && args.calibration !== undefined) throw new Error('supply calibration or axis_ticks, not both');
+  if (inline && (!args.axis_ticks || typeof args.axis_ticks !== 'object' || Array.isArray(args.axis_ticks))) {
+    throw new Error('axis_ticks must be an object with x_ticks and y_ticks');
+  }
+  const calibration = inline ? alignAxes(args.axis_ticks) : args.calibration;
   const detection = detectPlotMarkers(args);
   if (detection.n_candidates === 0) {
-    const calibration = normaliseCalibration(args.calibration);
+    const fit = normaliseCalibration(calibration);
     return {
       quality: 'review',
       n_candidates: 0,
@@ -18,7 +25,8 @@ export function extractPlotSeries(args) {
       n_points: 0,
       degree: null,
       series: [],
-      warnings: [...detection.warnings, ...calibration.warnings],
+      warnings: [...detection.warnings, ...fit.warnings],
+      ...(inline ? { calibration } : {}),
       csv: `${CSV_HEADER}\n`,
     };
   }
@@ -30,7 +38,7 @@ export function extractPlotSeries(args) {
     max_iterations: args.max_iterations,
   });
   const picking = pickPlotPoints({
-    calibration: args.calibration,
+    calibration,
     series: grouping.series.map(series => ({ name: series.name, points: series.points })),
     sort_by_x: true,
     monotonic_check: args.monotonic_check ?? 'none',
@@ -49,6 +57,7 @@ export function extractPlotSeries(args) {
     degree: grouping.degree,
     series,
     warnings,
+    ...(inline ? { calibration } : {}),
     csv: picking.csv,
   };
 }

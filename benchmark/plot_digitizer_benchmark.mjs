@@ -33,10 +33,13 @@ function measure(fn, samples = 21) {
 const ticks = detectTicks(png);
 const xValues = Array.from({ length: ticks.n_x_ticks }, (_, index) => index * 150);
 const yValues = [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0];
-const calibration = alignAxes({
-  x_ticks: ticks.x_ticks_px.map((pixel, index) => [pixel, xValues[index]]),
-  y_ticks: ticks.y_ticks_px.map((pixel, index) => [pixel, yValues[index]]),
-});
+function labelledTicks(ticks) {
+  return {
+    x_ticks: ticks.x_ticks_px.map((pixel, index) => [pixel, xValues[index]]),
+    y_ticks: ticks.y_ticks_px.map((pixel, index) => [pixel, yValues[index]]),
+  };
+}
+const calibration = alignAxes(labelledTicks(ticks));
 const markers = detectMarkerCentres(png).map(candidate => candidate.pixel);
 const grouped = groupPlotPoints({ points: markers, series_names: names });
 
@@ -63,5 +66,14 @@ const result = {
     series_names: names,
     monotonic_check: 'increasing',
   })),
+  full_two_call_computation: measure(() => {
+    const detected = detectPlotTicks({ image_path: fixturePath });
+    return extractPlotSeries({
+      image_path: fixturePath,
+      axis_ticks: labelledTicks(detected),
+      series_names: names,
+      monotonic_check: 'increasing',
+    });
+  }),
 };
 console.log(JSON.stringify(result, null, 2));

@@ -10,10 +10,12 @@ The package is `@local/dsh-plot-digitizer` and its Harness entry ID is
 ## Digitize a plot
 
 1. Run `detect_plot_ticks` on the PNG to locate the frame and tick centres.
-2. Read the numeric tick labels and pass the pixel/value pairs to
-   `align_plot_axes` to fit linear or base-10 logarithmic axes.
-3. Pass the calibration and series names to `extract_plot_series` to detect
-   markers, group them, and export calibrated data as CSV.
+2. Read the numeric tick labels and pass the verified pixel/value pairs as
+   `axis_ticks`, together with the series names, to `extract_plot_series`.
+   It fits the axes, detects markers, groups them, and exports calibrated CSV.
+
+For uncertain tick assignments, call `align_plot_axes` separately to review
+the fit before extraction, then pass its result as `calibration` instead.
 
 See [PERFORMANCE.md](PERFORMANCE.md) for benchmark results.
 
@@ -166,7 +168,7 @@ without a rectangular frame may need a different measurement method.
 
 ## Tool 6: `extract_plot_series`
 
-This is the one-call fast path for a calibrated PNG:
+This is the one-call fast path for a PNG with verified tick labels or an existing calibration:
 
 ```json
 {
@@ -180,6 +182,13 @@ This is the one-call fast path for a calibrated PNG:
   "csv_path": "/absolute/path/to/extracted-series.csv"
 }
 ```
+
+Alternatively, replace `calibration` with an `axis_ticks` object containing
+`x_ticks` and `y_ticks` (each an array of verified [pixel, value] pairs), with
+optional `x_scale`, `y_scale`, and `tolerance_px` as in `align_plot_axes`.
+Do not supply both inputs. The inline mode returns the complete axis fit as
+`calibration` in the structured result, including residuals and warnings.
+As with the separate mode, review results flagged `review` before use.
 
 It detects circular candidates, groups them into the named top-to-bottom
 series, maps every centre through the supplied calibration, sorts each group
