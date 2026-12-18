@@ -8,14 +8,14 @@ import { groupPlotPoints } from './grouping.js';
  * Detect circular markers, group them into named top-to-bottom series, convert
  * them through a supplied or inline-fitted calibration, and return tidy CSV plus series data.
  */
-export function extractPlotSeries(args) {
+export function extractPlotSeries(args, image) {
   const inline = args.axis_ticks !== undefined;
   if (inline && args.calibration !== undefined) throw new Error('supply calibration or axis_ticks, not both');
   if (inline && (!args.axis_ticks || typeof args.axis_ticks !== 'object' || Array.isArray(args.axis_ticks))) {
     throw new Error('axis_ticks must be an object with x_ticks and y_ticks');
   }
   const calibration = inline ? alignAxes(args.axis_ticks) : args.calibration;
-  const detection = detectPlotMarkers(args);
+  const detection = detectPlotMarkers(args, image);
   if (detection.n_candidates === 0) {
     const fit = normaliseCalibration(calibration);
     return {

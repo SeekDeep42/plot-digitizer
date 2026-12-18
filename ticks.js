@@ -4,9 +4,7 @@
 // then looks for short tick stems on either side of the bottom and left frame
 // lines. It returns pixel centres only; axis labels still supply
 // the data values passed to align_plot_axes.
-import { readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
-import { PNG } from 'pngjs';
+import { readPng } from './image.js';
 import { darknessMap } from './markers.js';
 
 function finite(value) {
@@ -244,11 +242,8 @@ function detectTicks(png, options = {}) {
   };
 }
 
-/** Model-facing implementation: read an absolute PNG path and suggest tick pixels. */
-export function detectPlotTicks(args) {
-  if (typeof args.image_path !== 'string' || args.image_path.trim() === '') throw new Error('image_path must be a non-empty string');
-  if (!isAbsolute(args.image_path)) throw new Error('image_path must be an absolute path');
-  const png = PNG.sync.read(readFileSync(args.image_path));
+/** Suggest tick pixels from a decoded image, or synchronously read a PNG path. */
+export function detectPlotTicks(args, png = readPng(args.image_path)) {
   return detectTicks(png, { darknessThreshold: args.darkness_threshold ?? 100 });
 }
 

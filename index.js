@@ -4,6 +4,7 @@ import { detectPlotMarkers } from './markers.js';
 import { groupPlotPoints } from './grouping.js';
 import { detectPlotTicks } from './ticks.js';
 import { extractPlotSeries } from './workflow.js';
+import { readImage } from './image.js';
 import { writeFileSync } from 'node:fs';
 
 export const inject = ['tools'];
@@ -231,13 +232,13 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'detect_plot_markers',
-    description: 'Suggest source-pixel centres of filled circular data markers in a plot PNG. Uses a Euclidean distance transform to suppress thin curves, ticks and text; returns uncalibrated candidates for review. It does not fit axes, group points into series, or read labels.',
+    description: 'Suggest source-pixel centres of filled circular data markers in a raster plot. Uses a Euclidean distance transform to suppress thin curves, ticks and text; returns uncalibrated candidates for review. It does not fit axes, group points into series, or read labels.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       required: ['image_path'],
       properties: {
-        image_path: { type: 'string', description: 'Absolute path to a PNG plot image.' },
+        image_path: { type: 'string', description: 'Absolute path to a PNG, JPEG/JPG, WebP, or TIFF plot image.' },
         darkness_threshold: { type: 'number', default: 100, description: 'Darkness 0–255 above which a pixel is foreground; default 100.' },
         min_radius: { type: 'number', default: 2.2, description: 'Minimum distance-transform radius of a marker disk, in source pixels; default 2.2. Raise it to reject smaller blobs.' },
         refine_radius: { type: 'number', default: 2.5, description: 'Radius of the intensity-weighted centroid refinement in source pixels; default 2.5.' },
@@ -253,9 +254,9 @@ export function apply(ctx) {
     isConcurrencySafe: () => true,
     timeoutMs: 5000,
     presentCall: () => ({ card: 'generic', title: 'Suggest plot marker centres', kind: 'other' }),
-    execute(args) {
+    async execute(args) {
       try {
-        return Promise.resolve(detectPlotMarkers(args));
+        return detectPlotMarkers(args, await readImage(args.image_path));
       } catch (error) {
         throw error instanceof Error ? error : new Error(String(error));
       }
@@ -304,13 +305,13 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'detect_plot_ticks',
-    description: 'Locate an upright dark-on-light plot frame and its inward or outward tick stems in a PNG. Returns candidate tick-centre pixel positions for the bottom and left axes plus the frame box; read the labels and pair these centres with data values for extract_plot_series (axis_ticks) or align_plot_axes. It does not OCR labels or choose axis scales.',
+    description: 'Locate an upright dark-on-light plot frame and its inward or outward tick stems in a raster image. Returns candidate tick-centre pixel positions for the bottom and left axes plus the frame box; read the labels and pair these centres with data values for extract_plot_series (axis_ticks) or align_plot_axes. It does not OCR labels or choose axis scales.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       required: ['image_path'],
       properties: {
-        image_path: { type: 'string', description: 'Absolute path to a PNG plot image with ticks along the bottom and left frame.' },
+        image_path: { type: 'string', description: 'Absolute path to a PNG, JPEG/JPG, WebP, or TIFF plot image with ticks along the bottom and left frame.' },
         darkness_threshold: { type: 'number', default: 100, description: 'Darkness 0–255 above which a pixel is foreground; default 100.' },
       },
     },
@@ -322,9 +323,9 @@ export function apply(ctx) {
     isConcurrencySafe: () => true,
     timeoutMs: 5000,
     presentCall: () => ({ card: 'generic', title: 'Suggest plot tick centres', kind: 'other' }),
-    execute(args) {
+    async execute(args) {
       try {
-        return Promise.resolve(detectPlotTicks(args));
+        return detectPlotTicks(args, await readImage(args.image_path));
       } catch (error) {
         throw error instanceof Error ? error : new Error(String(error));
       }
@@ -333,13 +334,13 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'extract_plot_series',
-    description: 'One-call fast path: detect circular markers in a PNG, group them into named top-to-bottom series, convert the centres through an existing axis calibration or fit supplied axis_ticks first, and optionally write tidy CSV. Supply exactly one of calibration and axis_ticks. Returns per-series numeric points and quality warnings. Review the grouping before relying on the output.',
+    description: 'One-call fast path: detect circular markers in a raster image, group them into named top-to-bottom series, convert the centres through an existing axis calibration or fit supplied axis_ticks first, and optionally write tidy CSV. Supply exactly one of calibration and axis_ticks. Returns per-series numeric points and quality warnings. Review the grouping before relying on the output.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       required: ['image_path', 'series_names'],
       properties: {
-        image_path: { type: 'string', description: 'Absolute path to a PNG plot image.' },
+        image_path: { type: 'string', description: 'Absolute path to a PNG, JPEG/JPG, WebP, or TIFF plot image.' },
         calibration: {
           type: 'object',
           additionalProperties: true,
@@ -399,9 +400,9 @@ export function apply(ctx) {
     isConcurrencySafe: args => args.csv_path === undefined,
     timeoutMs: 5000,
     presentCall: () => ({ card: 'generic', title: 'Extract calibrated plot series', kind: 'other' }),
-    execute(args) {
+    async execute(args) {
       try {
-        const result = extractPlotSeries(args);
+        const result = extractPlotSeries(args, await readImage(args.image_path));
         if (args.csv_path !== undefined && result.n_points > 0) {
           if (typeof args.csv_path !== 'string' || args.csv_path.trim() === '') throw new Error('csv_path must be a non-empty string');
           if (!args.csv_path.startsWith('/')) throw new Error('csv_path must be an absolute path');
