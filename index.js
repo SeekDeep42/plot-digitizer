@@ -94,7 +94,7 @@ function renderTicks(_args, result) {
     `frame_px: left ${num(left, 8)}, top ${num(top, 8)}, right ${num(right, 8)}, bottom ${num(bottom, 8)}`,
     `x_ticks_px: ${JSON.stringify(result.x_ticks_px.map(value => Number(num(value, 10))))}`,
     `y_ticks_px: ${JSON.stringify(result.y_ticks_px.map(value => Number(num(value, 10))))}`,
-    'The candidate arrays include frame edges. Verify which positions have labels before calling align_plot_axes.',
+    'The candidate arrays include frame edges. Verify labels, then pass the pixel/value pairs as axis_ticks to extract_plot_series, or call align_plot_axes for separate review.',
   ];
   for (const warning of result.warnings) lines.push(`Review: ${warning}`);
   return [{ type: 'text', text: lines.join('\n') }];
@@ -107,6 +107,10 @@ function renderExtract(_args, result) {
   for (const series of result.series) {
     lines.push(`${series.name}: ${series.n_points} points — x ${num(series.x_min, 8)}..${num(series.x_max, 8)}, y ${num(series.y_min, 8)}..${num(series.y_max, 8)}, curve fit RMSE ${num(series.curve_fit_rmse_px, 5)} px`);
     for (const warning of series.warnings) lines.push(`  review: ${warning}`);
+  }
+  if (result.calibration) {
+    const { x, y } = result.calibration;
+    lines.push(`Axis calibration: ${result.calibration.quality.toUpperCase()} — x RMSE ${num(x.rmse_px)} px, max ${num(x.max_abs_px)} px; y RMSE ${num(y.rmse_px)} px, max ${num(y.max_abs_px)} px.`);
   }
   if (result.csv_path) lines.push(`CSV written to ${result.csv_path} (${result.n_points} data rows).`);
   for (const warning of result.warnings) lines.push(`Review: ${warning}`);
@@ -300,7 +304,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'detect_plot_ticks',
-    description: 'Locate an upright dark-on-light plot frame and its inward or outward tick stems in a PNG. Returns candidate tick-centre pixel positions for the bottom and left axes plus the frame box; read the labels yourself and pair these centres with data values for align_plot_axes. It does not OCR labels or choose axis scales.',
+    description: 'Locate an upright dark-on-light plot frame and its inward or outward tick stems in a PNG. Returns candidate tick-centre pixel positions for the bottom and left axes plus the frame box; read the labels and pair these centres with data values for extract_plot_series (axis_ticks) or align_plot_axes. It does not OCR labels or choose axis scales.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -329,11 +333,11 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'extract_plot_series',
-    description: 'One-call fast path: detect circular markers in a PNG, group them into named top-to-bottom series, convert the centres through an existing axis calibration, and optionally write tidy CSV. Returns per-series numeric points and quality warnings. Review the grouping before relying on the output.',
+    description: 'One-call fast path: detect circular markers in a PNG, group them into named top-to-bottom series, convert the centres through an existing axis calibration or fit supplied axis_ticks first, and optionally write tidy CSV. Supply exactly one of calibration and axis_ticks. Returns per-series numeric points and quality warnings. Review the grouping before relying on the output.',
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['image_path', 'calibration', 'series_names'],
+      required: ['image_path', 'series_names'],
       properties: {
         image_path: { type: 'string', description: 'Absolute path to a PNG plot image.' },
         calibration: {
@@ -358,6 +362,17 @@ export function apply(ctx) {
                 intercept: { type: 'number' },
               },
             },
+          },
+        },
+        axis_ticks: {
+          type: 'object', additionalProperties: false, required: ['x_ticks', 'y_ticks'],
+          description: 'Alternative to calibration: fit verified labelled tick pairs and extract in the same call. Do not supply both.',
+          properties: {
+            x_ticks: { ...TICK_SCHEMA, description: 'Verified [pixel_x, data_x] pairs.' },
+            y_ticks: { ...TICK_SCHEMA, description: 'Verified [pixel_y, data_y] pairs.' },
+            x_scale: { type: 'string', enum: ['linear', 'log'], default: 'linear' },
+            y_scale: { type: 'string', enum: ['linear', 'log'], default: 'linear' },
+            tolerance_px: { type: 'number', default: 1 },
           },
         },
         series_names: {

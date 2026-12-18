@@ -51,11 +51,11 @@ function runGroups(runs, minimumRun, minimumGap) {
   return groups;
 }
 
-function weightedPosition(profile, start, end, offset) {
+function weightedPosition(profileAt, start, end, offset) {
   let weight = 0;
   let sum = 0;
   for (let i = start; i <= end; i++) {
-    const value = profile[i];
+    const value = profileAt(i);
     if (!(value > 0)) continue;
     weight += value;
     sum += value * (i + offset);
@@ -77,12 +77,13 @@ function locateFrame(darkness, width, height, threshold) {
 
   const interiorX0 = Math.max(0, Math.floor(width * 0.05));
   const interiorX1 = Math.min(width, Math.ceil(width * 0.95));
-  const rowProfile = new Float64Array(height);
-  for (let y = 0; y < height; y++) {
+  // Only the nine-pixel windows around the frame peaks contribute to the
+  // weighted positions; computing and sorting every row is unnecessary.
+  const rowProfile = y => {
     const values = [];
     for (let x = interiorX0; x < interiorX1; x++) values.push(darkness[y * width + x]);
-    rowProfile[y] = median(values);
-  }
+    return median(values);
+  };
   const top = weightedPosition(rowProfile, Math.max(0, topPeak - 4), Math.min(height - 1, topPeak + 4), 0);
   const bottom = weightedPosition(rowProfile, Math.max(0, bottomPeak - 4), Math.min(height - 1, bottomPeak + 4), 0);
   if (top === null || bottom === null || bottom - top < 10) throw new Error('could not measure the horizontal frame lines');
@@ -105,14 +106,13 @@ function locateFrame(darkness, width, height, threshold) {
   const leftPeak = colGroups[0].peak;
   const rightPeak = colGroups[colGroups.length - 1].peak;
 
-  const colProfile = new Float64Array(width);
   const profileY0 = Math.floor(top) + 3;
   const profileY1 = Math.floor(bottom) - 3;
-  for (let x = 0; x < width; x++) {
+  const colProfile = x => {
     const values = [];
     for (let y = profileY0; y <= profileY1; y++) values.push(darkness[y * width + x]);
-    colProfile[x] = median(values);
-  }
+    return median(values);
+  };
   const left = weightedPosition(colProfile, Math.max(0, leftPeak - 4), Math.min(width - 1, leftPeak + 4), 0);
   const right = weightedPosition(colProfile, Math.max(0, rightPeak - 4), Math.min(width - 1, rightPeak + 4), 0);
   if (left === null || right === null || right - left < 10) throw new Error('could not measure the vertical frame lines');

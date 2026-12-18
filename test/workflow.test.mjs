@@ -19,12 +19,16 @@ function pointKey(point) {
   return `${point[0]},${point[1]}`;
 }
 
-function fixtureCalibration() {
+function fixtureTicks() {
   const ticks = detectTicks(png);
-  return alignAxes({
+  return {
     x_ticks: ticks.x_ticks_px.map((pixel, index) => [pixel, index * 150]),
     y_ticks: ticks.y_ticks_px.map((pixel, index) => [pixel, 0.8 - index * 0.1]),
-  });
+  };
+}
+
+function fixtureCalibration() {
+  return alignAxes(fixtureTicks());
 }
 
 test('one call detects, groups, converts, and validates all 69 fixture markers', () => {
@@ -66,7 +70,8 @@ test('the combined tool writes CSV and reports a review when the monotonic check
   apply(ctx);
   const tool = definitions.find(item => item.name === 'extract_plot_series');
   assert.ok(tool);
-  assert.deepEqual(tool.parameters.required, ['image_path', 'calibration', 'series_names']);
+  assert.deepEqual(tool.parameters.required, ['image_path', 'series_names']);
+  assert.deepEqual(tool.parameters.properties.axis_ticks.required, ['x_ticks', 'y_ticks']);
   const target = join(tmpdir(), 'plot-digitizer-workflow-test.csv');
   const result = await tool.execute({
     image_path: fixturePath,
@@ -141,4 +146,33 @@ test('no marker candidates produce review without replacing an existing CSV', as
   assert.equal(result.n_points, 0);
   assert.match(result.warnings[0], /no circular marker/);
   assert.equal(readFileSync(target, 'utf8'), 'previous extraction');
+});
+
+test('inline tick calibration produces the same rows, diagnostics and CSV as the separate fit', async () => {
+  const axis_ticks = fixtureTicks();
+  const args = { image_path: fixturePath, series_names: names, monotonic_check: 'increasing' };
+  const fit = alignAxes(axis_ticks);
+  const separate = extractPlotSeries({ ...args, calibration: fit });
+  let tool;
+  apply({
+    tools: { register(definition) { if (definition.name === 'extract_plot_series') tool = definition; } },
+    effect(setup) { setup(); },
+  });
+  const { calibration, ...inline } = await tool.execute({ ...args, axis_ticks });
+  assert.deepEqual(calibration, fit);
+  assert.deepEqual(inline, separate);
+  assert.match(tool.output.render({}, { ...inline, calibration })[0].text, /Axis calibration: PASS/);
+});
+
+test('inline tick calibration still exposes review warnings and rejects ambiguous inputs', () => {
+  const axis_ticks = fixtureTicks();
+  const args = { image_path: fixturePath, series_names: names };
+  const result = extractPlotSeries({
+    ...args, axis_ticks: { ...axis_ticks, x_ticks: axis_ticks.x_ticks.slice(0, 2) },
+  });
+  assert.equal(result.quality, 'review');
+  assert.equal(result.calibration.quality, 'review');
+  assert.match(result.warnings.join(' '), /only two ticks/);
+  assert.throws(() => extractPlotSeries({ ...args, axis_ticks, calibration: alignAxes(axis_ticks) }), /not both/);
+  assert.throws(() => extractPlotSeries({ ...args, axis_ticks: {} }), /x_ticks needs at least two/);
 });
