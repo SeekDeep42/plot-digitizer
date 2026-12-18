@@ -53,40 +53,52 @@ export function squaredDistanceTransform(mask, width, height) {
     }
   }
 
-  // Then transform each column with the 1-D lower-envelope algorithm.
+  // Background pixels already have zero distance. In a foreground run,
+  // rows beyond its adjacent zero-distance pixels cannot be closer than
+  // those boundary pixels. Restrict the same 1-D envelope to each run.
   const d = new Float64Array(n);
   const fCol = new Float64Array(height);
-  const dCol = new Float64Array(height);
   const v = new Int32Array(height);
   const z = new Float64Array(height + 1);
 
   for (let x = 0; x < width; x++) {
-    for (let y = 0; y < height; y++) fCol[y] = f[y * width + x];
-
-    let k = 0;
-    v[0] = 0;
-    z[0] = -Infinity;
-    z[1] = Infinity;
-    for (let q = 1; q < height; q++) {
-      let s = 0;
-      for (;;) {
-        const r = v[k];
-        s = ((fCol[q] + q * q) - (fCol[r] + r * r)) / (2 * q - 2 * r);
-        if (s > z[k]) break;
-        k--;
+    let y = 0;
+    while (y < height) {
+      if (!mask[y * width + x]) {
+        y++;
+        continue;
       }
-      k++;
-      v[k] = q;
-      z[k] = s;
-      z[k + 1] = Infinity;
+      const start = y;
+      while (y < height && mask[y * width + x]) y++;
+      const end = y;
+      const lo = Math.max(0, start - 1);
+      const hi = Math.min(height - 1, end);
+      for (let q = lo; q <= hi; q++) fCol[q] = f[q * width + x];
+
+      let k = 0;
+      v[0] = lo;
+      z[0] = -Infinity;
+      z[1] = Infinity;
+      for (let q = lo + 1; q <= hi; q++) {
+        let s = 0;
+        for (;;) {
+          const r = v[k];
+          s = ((fCol[q] + q * q) - (fCol[r] + r * r)) / (2 * q - 2 * r);
+          if (s > z[k]) break;
+          k--;
+        }
+        k++;
+        v[k] = q;
+        z[k] = s;
+        z[k + 1] = Infinity;
+      }
+      k = 0;
+      for (let q = start; q < end; q++) {
+        while (z[k + 1] < q) k++;
+        const r = v[k];
+        d[q * width + x] = (q - r) * (q - r) + fCol[r];
+      }
     }
-    k = 0;
-    for (let q = 0; q < height; q++) {
-      while (z[k + 1] < q) k++;
-      const r = v[k];
-      dCol[q] = (q - r) * (q - r) + fCol[r];
-    }
-    for (let y = 0; y < height; y++) d[y * width + x] = dCol[y];
   }
   return d;
 }
@@ -133,7 +145,7 @@ export function detectMarkerCentres(png, options = {}) {
 
   const squared = squaredDistanceTransform(mask, width, height);
   const distance = new Float32Array(mask.length);
-  for (let i = 0; i < mask.length; i++) distance[i] = Math.sqrt(squared[i]);
+  for (let i = 0; i < mask.length; i++) if (mask[i]) distance[i] = Math.sqrt(squared[i]);
 
   // Local maxima over a 5 × 5 window.  Equal-distance neighbours are kept so
   // that a centre lying between pixel centres is represented by its plateau.

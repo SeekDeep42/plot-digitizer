@@ -103,3 +103,46 @@ rather than three; the separate `align_plot_axes` path remains available.
 The inline mode returns the full calibration for review. No live DeepSeek
 Harness model latency was measured, so the call-count reduction is not a
 measured end-to-end wall-time reduction.
+
+## Follow-up: optimize reusable components independently
+
+CPU sampling on the 399 × 286 fixture identified repeated linear-system
+allocations in grouping and the Euclidean distance transform in marker
+detection as the principal remaining algorithmic hotspots. No public tool
+interface, execution order, image decoder, calibration, or workflow was
+changed.
+
+- **Grouping:** reuse polynomial basis values and median x across iterations
+  and restarts, solve disposable normal-equation arrays in place, and avoid
+  allocating intermediate arrays during k-means initialization. All fitting
+  arithmetic, seeds, restarts, model selection, and diagnostics are retained.
+- **Marker detection:** background distance is exactly zero. The column pass
+  of the existing squared Euclidean transform only needs the foreground run
+  and its adjacent background boundaries; a more distant row cannot improve
+  the distance. Restrict the same lower-envelope calculation to those runs
+  and skip square roots for background pixels.
+
+Paired benchmark, Node 24.24.0, PNG fixture and deterministic synthetic
+inputs; 31 alternating samples after eight warm-ups per implementation
+(41 samples after ten warm-ups for combined extraction). Medians:
+
+| Component / input | Before | After | Reduction |
+|---|---:|---:|---:|
+| Grouping, 69 fixture points | 3.771 ms | 1.953 ms | 48.2% |
+| Grouping, 150 synthetic points | 2.816 ms | 1.483 ms | 47.3% |
+| Grouping, 400 synthetic points | 8.561 ms | 4.330 ms | 49.4% |
+| Marker detection, decoded fixture | 3.895 ms | 2.923 ms | 25.0% |
+| Marker detection, restricted region | 3.571 ms | 2.475 ms | 30.7% |
+| Marker detection, 2× enlarged fixture | 15.468 ms | 10.617 ms | 31.4% |
+| Combined calibrated extraction, PNG read included | 13.959 ms | 10.382 ms | 25.6% |
+
+A synthetic 90%-foreground stress case showed effectively unchanged total
+marker detection time (122.263 vs 122.040 ms); the foreground-run optimization
+is most effective for typical sparse plots.
+
+Exact pre/post equality was verified for all 400 generated binary masks,
+48 synthetic grouping cases (including error outcomes), and the complete
+fixture extraction. Permanent tests also check the transform against brute
+force for varying image sizes/densities and retain the original grouping fit
+RMSE. All 43 tests passed. These measurements are local computation, not live
+DeepSeek Harness or LLM wall-clock latency.

@@ -30,8 +30,9 @@ function makeRng(seed) {
 
 function solveLinearSystem(matrix, vector) {
   const n = vector.length;
-  const a = matrix.map(row => Array.from(row));
-  const b = Array.from(vector);
+  // fitPolynomial creates these arrays for this solve only; no copies needed.
+  const a = matrix;
+  const b = vector;
   for (let column = 0; column < n; column++) {
     let pivot = column;
     for (let row = column + 1; row < n; row++) {
@@ -72,13 +73,13 @@ function predict(coefficients, u) {
   return value;
 }
 
-function fitPolynomial(indices, u, v, degree) {
+function fitPolynomial(indices, bases, v, degree) {
   if (indices.length < degree + 1) return null;
   const size = degree + 1;
   const matrix = Array.from({ length: size }, () => new Float64Array(size));
   const vector = new Float64Array(size);
   for (const index of indices) {
-    const basis = basisAt(u[index], degree);
+    const basis = bases[index];
     for (let a = 0; a < size; a++) {
       vector[a] += basis[a] * v[index];
       for (let b = 0; b < size; b++) matrix[a][b] += basis[a] * basis[b];
@@ -91,7 +92,11 @@ function kmeans1D(values, k, rng) {
   const n = values.length;
   const centers = [values[Math.floor(rng() * n)]];
   while (centers.length < k) {
-    const distances = values.map(value => Math.min(...centers.map(center => (value - center) ** 2)));
+    const distances = values.map(value => {
+      let nearest = Infinity;
+      for (const center of centers) nearest = Math.min(nearest, (value - center) ** 2);
+      return nearest;
+    });
     const total = distances.reduce((sum, value) => sum + value, 0);
     if (total <= EPSILON) break;
     let pick = rng() * total;
@@ -137,7 +142,7 @@ function kmeans1D(values, k, rng) {
   return labels;
 }
 
-function runExpectationMaximisation(initialLabels, u, v, k, degree, maxIterations) {
+function runExpectationMaximisation(initialLabels, u, v, k, degree, maxIterations, bases) {
   const n = u.length;
   let labels = Int32Array.from(initialLabels);
   let coefficients = [];
@@ -146,7 +151,7 @@ function runExpectationMaximisation(initialLabels, u, v, k, degree, maxIteration
     for (let group = 0; group < k; group++) {
       const indices = [];
       for (let i = 0; i < n; i++) if (labels[i] === group) indices.push(i);
-      const fit = fitPolynomial(indices, u, v, degree);
+      const fit = fitPolynomial(indices, bases, v, degree);
       if (fit === null) return null;
       coefficients.push(fit);
     }
@@ -178,8 +183,7 @@ function runExpectationMaximisation(initialLabels, u, v, k, degree, maxIteration
   return null;
 }
 
-function sortByHeight(labels, coefficientSets, u) {
-  const median = Array.from(u).sort((a, b) => a - b)[Math.floor(u.length / 2)];
+function sortByHeight(labels, coefficientSets, median) {
   const order = coefficientSets
     .map((coefficients, index) => ({ index, height: predict(coefficients, median) }))
     .sort((a, b) => a.height - b.height || a.index - b.index);
@@ -252,10 +256,12 @@ export function groupPlotPoints(args) {
   if (k > 1 && ySpan <= EPSILON) throw new Error('points must span more than one pixel_y value when grouping several series');
   const u = xs.map(x => (x - xMin) / (xMax - xMin));
   const v = ys.map(y => (y - yMin) / (ySpan || 1));
+  // These polynomial basis values are invariant across all EM iterations/restarts.
+  const bases = u.map(value => basisAt(value, degree));
 
   if (k === 1) {
     const indices = points.map((_, index) => index).sort((a, b) => xs[a] - xs[b]);
-    const fit = fitPolynomial(indices, u, v, degree);
+    const fit = fitPolynomial(indices, bases, v, degree);
     if (fit === null) throw new Error('not enough distinct points to fit this degree');
     const residual = indices.map(i => (v[i] - predict(fit, u[i])) * (yMax - yMin));
     const rmse = Math.sqrt(residual.reduce((sum, r) => sum + r * r, 0) / residual.length);
@@ -268,17 +274,18 @@ export function groupPlotPoints(args) {
 
   // Seed from the vertical structure left after a rough global curve, plus a
   // few plain-y restarts so the same tool also handles nearly parallel lines.
-  const globalFit = fitPolynomial(points.map((_, index) => index), u, v, degree);
+  const globalFit = fitPolynomial(points.map((_, index) => index), bases, v, degree);
   const residualSeed = globalFit === null ? v : v.map((value, index) => value - predict(globalFit, u[index]));
+  const median = Array.from(u).sort((a, b) => a - b)[Math.floor(u.length / 2)];
   const runs = [];
   for (let restart = 0; restart < restarts; restart++) {
     const rng = makeRng(0x9E3779B9 + restart * 0x85EBCA6B);
     const seedValues = restart % 3 === 2 ? v : residualSeed;
     const initial = kmeans1D(seedValues, k, rng);
     if (initial === null) continue;
-    const fit = runExpectationMaximisation(initial, u, v, k, degree, maxIterations);
+    const fit = runExpectationMaximisation(initial, u, v, k, degree, maxIterations, bases);
     if (fit === null) continue;
-    const ordered = sortByHeight(fit.labels, fit.coefficients, u);
+    const ordered = sortByHeight(fit.labels, fit.coefficients, median);
     const metrics = evaluateGrouping(ordered.labels, ordered.coefficients, u, v);
     runs.push({
       labels: ordered.labels,
