@@ -19,6 +19,92 @@ the fit before extraction, then pass its result as `calibration` instead.
 
 See [PERFORMANCE.md](PERFORMANCE.md) for benchmark results.
 
+## Reduce model reasoning with independent tools
+
+In a DeepSeek Harness session exposing the general-purpose `run_code` tool
+([programmatic tool calling](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/tool-catalog.md#deepseek-aidsh-tool-registry-ptc)),
+compose the existing tools in the agent's program, not in the plugin. Retain
+structured results between programs and use `inspect` for small summaries.
+No plugin-specific orchestration or new tool is required. If this mode is
+unavailable, use the same independent tools directly.
+
+Inspect the original image for plot type, labels, scales, legend, and series
+ordering. Use the applicable detectors; do not repeat manual pixel measurement
+or tune parameters unless the detected geometry or quality is uncertain.
+
+For example, for the filled-circle fixture `test/fixtures/13.2.png`, run the
+following in successive `run_code` calls (replace absolute paths as needed):
+
+```ts
+const image_path = "/absolute/path/to/13.2.png";
+const [ticks, markers] = await Promise.all([
+  tools.detect_plot_ticks({image_path}),
+  tools.detect_plot_markers({image_path})
+]);
+inspect({
+  quality: ticks.quality, frame: ticks.frame_px,
+  x: ticks.x_ticks_px, y: ticks.y_ticks_px, warnings: ticks.warnings,
+  markers: markers.n_candidates, markerWarnings: markers.warnings
+});
+```
+
+Pair only visually verified labelled ticks with their values. Frame edges
+and minor ticks are not necessarily labelled. The following values and order
+are specific to this fixture; for other plots select the appropriate indexes
+and scales. If detection is uncertain, resolve it before continuing.
+
+```ts
+const xValues = [0,150,300,450,600,750,900,1050,1200,1350,1500];
+const yValues = [0.8,0.7,0.6,0.5,0.4,0.3,0.2,0.1,0];
+if (ticks.x_ticks_px.length !== xValues.length ||
+    ticks.y_ticks_px.length !== yValues.length)
+  throw new Error("Verify the tick-to-label correspondence");
+const [fit, groups] = await Promise.all([
+  tools.align_plot_axes({
+    x_ticks: xValues.map((value, i) => [ticks.x_ticks_px[i], value]),
+    y_ticks: yValues.map((value, i) => [ticks.y_ticks_px[i], value])
+  }),
+  tools.group_plot_points({
+    points: markers.points, series_names: ["30 °C", "50 °C", "70 °C"]
+  })
+]);
+inspect({
+  calibration: fit.quality, xRmse: fit.x.rmse_px, yRmse: fit.y.rmse_px,
+  fitWarnings: fit.warnings, grouping: groups.quality,
+  series: groups.series.map(s => ({
+    name: s.name, count: s.n_points, rmse: s.rmse_px, warnings: s.warnings
+  })), groupWarnings: groups.warnings
+});
+```
+
+Check candidate coverage and group identities against the source (use the
+retained arrays to generate an overlay rather than retyping them). PASS
+indicates internal consistency, not visual correctness. Inspect only the
+affected details if REVIEW is returned or the overlay disagrees. After
+verification, export with the retained data:
+
+```ts
+const rows = await tools.pick_plot_points({
+  calibration: fit,
+  series: groups.series.map(({name, points}) => ({name, points})),
+  monotonic_check: "increasing",
+  csv_path: "/absolute/path/to/13.2.csv"
+});
+inspect({
+  quality: rows.quality, count: rows.n_points,
+  csv_path: rows.csv_path, warnings: rows.warnings,
+  series: rows.series.map(s => ({
+    name: s.name, count: s.n_points,
+    x: [s.x_min, s.x_max], y: [s.y_min, s.y_max]
+  }))
+});
+```
+
+For other plot types, replace only the detector or grouping step as needed.
+All tools remain independently callable, and data is passed at full precision.
+Program variables are retained within the same agent environment; if Harness
+resets that environment, re-create them before continuing.
+
 ## Manual data-picking workflow
 
 1. **Inspect the source image at its native pixel coordinates.** Use computer
