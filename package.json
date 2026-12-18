@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-plot-digitizer",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "description": "PlotDigitizer extracts calibrated data from raster plots and exports CSV in DeepSeek Harness.",
