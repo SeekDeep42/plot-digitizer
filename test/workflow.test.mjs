@@ -176,3 +176,78 @@ test('inline tick calibration still exposes review warnings and rejects ambiguou
   assert.throws(() => extractPlotSeries({ ...args, axis_ticks, calibration: alignAxes(axis_ticks) }), /not both/);
   assert.throws(() => extractPlotSeries({ ...args, axis_ticks: {} }), /x_ticks needs at least two/);
 });
+
+function fixtureValues() {
+  const ticks = fixtureTicks();
+  return {
+    x_values: ticks.x_ticks.map(pair => pair[1]),
+    y_values: ticks.y_ticks.map(pair => pair[1]),
+  };
+}
+
+test('automatic tick matching gives the same CSV and diagnostics as the two-call path', async () => {
+  const args = { image_path: fixturePath, series_names: names, monotonic_check: 'increasing' };
+  const separate = extractPlotSeries({ ...args, axis_ticks: fixtureTicks() });
+  let tool;
+  apply({
+    tools: { register(definition) { if (definition.name === 'extract_plot_series') tool = definition; } },
+    effect(setup) { setup(); },
+  });
+  assert.deepEqual(tool.parameters.properties.axis_values.required, ['x_values', 'y_values']);
+  const { tick_detection, ...automatic } = await tool.execute({ ...args, axis_values: fixtureValues() });
+  assert.deepEqual(tick_detection, detectTicks(png));
+  assert.deepEqual(automatic, separate);
+});
+
+test('automatic tick matching fails closed on count mismatch or bad calibration', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'plot-digitizer-auto-review-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, 'series.csv');
+  writeFileSync(target, 'previous extraction');
+  let tool;
+  apply({
+    tools: { register(definition) { if (definition.name === 'extract_plot_series') tool = definition; } },
+    effect(setup) { setup(); },
+  });
+  const args = { image_path: fixturePath, series_names: names, csv_path: target };
+  const values = fixtureValues();
+  const mismatched = await tool.execute({ ...args, axis_values: { ...values, x_values: values.x_values.slice(1) } });
+  assert.equal(mismatched.quality, 'review');
+  assert.equal(mismatched.n_points, 0);
+  assert.match(mismatched.warnings.join(' '), /11 tick candidates but received 10 values/);
+  assert.deepEqual(mismatched.tick_detection, detectTicks(png));
+  assert.match(tool.output.render({}, mismatched)[0].text, /x_ticks_px:/);
+  const wrongValues = [...values.x_values];
+  wrongValues[3] += 50;
+  const invalidFit = await tool.execute({ ...args, axis_values: { ...values, x_values: wrongValues } });
+  assert.equal(invalidFit.quality, 'review');
+  assert.equal(invalidFit.calibration.quality, 'review');
+  assert.equal(invalidFit.n_points, 0);
+  assert.equal(readFileSync(target, 'utf8'), 'previous extraction');
+  await assert.rejects(tool.execute({ ...args, axis_values: values, axis_ticks: fixtureTicks() }), /supply only one/);
+});
+
+test('automatic tick matching stops when tick detection itself requires review', () => {
+  const plot = new PNG({ width: 120, height: 100 });
+  plot.data.fill(255);
+  const ink = (x0, y0, x1, y1) => {
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const offset = (y * plot.width + x) * 4;
+      plot.data.fill(0, offset, offset + 3);
+    }
+  };
+  ink(10, 10, 109, 10);
+  ink(10, 89, 109, 89);
+  ink(10, 10, 10, 89);
+  ink(109, 10, 109, 89);
+  ink(30, 85, 30, 88);
+  ink(11, 32, 15, 32);
+  const result = extractPlotSeries({
+    image_path: fixturePath, series_names: names,
+    axis_values: { x_values: [0, 20, 100], y_values: [60, 0] },
+  }, plot);
+  assert.equal(result.tick_detection.quality, 'review');
+  assert.equal(result.n_points, 0);
+  assert.match(result.warnings.join(' '), /found only 1 tick stems/);
+  assert.equal(result.calibration, undefined);
+});

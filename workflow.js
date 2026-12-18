@@ -3,32 +3,61 @@ import { alignAxes } from './calibration.js';
 import { CSV_HEADER, normaliseCalibration, pickPlotPoints } from './picking.js';
 import { detectPlotMarkers } from './markers.js';
 import { groupPlotPoints } from './grouping.js';
+import { detectPlotTicks } from './ticks.js';
+import { readPng } from './image.js';
+
+function reviewResult(warnings, details = {}) {
+  return {
+    quality: 'review', n_candidates: 0, n_series: 0, n_points: 0,
+    degree: null, series: [], warnings, ...details, csv: `${CSV_HEADER}\n`,
+  };
+}
 
 /**
  * Detect circular markers, group them into named top-to-bottom series, convert
  * them through a supplied or inline-fitted calibration, and return tidy CSV plus series data.
  */
 export function extractPlotSeries(args, image) {
+  const auto = args.axis_values !== undefined;
   const inline = args.axis_ticks !== undefined;
-  if (inline && args.calibration !== undefined) throw new Error('supply calibration or axis_ticks, not both');
+  if (Number(auto) + Number(inline) + Number(args.calibration !== undefined) > 1) {
+    throw new Error('supply only one of calibration, axis_ticks or axis_values, not both or all three');
+  }
   if (inline && (!args.axis_ticks || typeof args.axis_ticks !== 'object' || Array.isArray(args.axis_ticks))) {
     throw new Error('axis_ticks must be an object with x_ticks and y_ticks');
   }
-  const calibration = inline ? alignAxes(args.axis_ticks) : args.calibration;
+  let calibration = inline ? alignAxes(args.axis_ticks) : args.calibration;
+  let details = inline ? { calibration } : {};
+
+  if (auto) {
+    const values = args.axis_values;
+    if (!values || !['x_values', 'y_values'].every(key =>
+      Array.isArray(values[key]) && values[key].length >= 2 && values[key].every(Number.isFinite))) {
+      throw new Error('axis_values requires x_values and y_values arrays with at least two finite numbers each');
+    }
+    // Share the decoded pixels between tick detection and marker extraction.
+    image ??= readPng(args.image_path);
+    const ticks = detectPlotTicks(args, image);
+    details = { tick_detection: ticks };
+    const warnings = [...ticks.warnings];
+    for (const axis of ['x', 'y']) {
+      const n = ticks[`n_${axis}_ticks`];
+      const labels = values[`${axis}_values`].length;
+      if (n !== labels) warnings.push(`${axis}: detected ${n} tick candidates but received ${labels} values; use verified axis_ticks instead`);
+    }
+    if (ticks.quality !== 'pass' || warnings.length) return reviewResult(warnings, details);
+    calibration = alignAxes({
+      x_ticks: ticks.x_ticks_px.map((pixel, i) => [pixel, values.x_values[i]]),
+      y_ticks: ticks.y_ticks_px.map((pixel, i) => [pixel, values.y_values[i]]),
+      x_scale: values.x_scale, y_scale: values.y_scale, tolerance_px: values.tolerance_px,
+    });
+    details.calibration = calibration;
+    if (calibration.quality !== 'pass') return reviewResult(calibration.warnings, details);
+  }
   const detection = detectPlotMarkers(args, image);
   if (detection.n_candidates === 0) {
     const fit = normaliseCalibration(calibration);
-    return {
-      quality: 'review',
-      n_candidates: 0,
-      n_series: 0,
-      n_points: 0,
-      degree: null,
-      series: [],
-      warnings: [...detection.warnings, ...fit.warnings],
-      ...(inline ? { calibration } : {}),
-      csv: `${CSV_HEADER}\n`,
-    };
+    return reviewResult([...detection.warnings, ...fit.warnings], details);
   }
   const grouping = groupPlotPoints({
     points: detection.points,
@@ -57,7 +86,7 @@ export function extractPlotSeries(args, image) {
     degree: grouping.degree,
     series,
     warnings,
-    ...(inline ? { calibration } : {}),
+    ...details,
     csv: picking.csv,
   };
 }

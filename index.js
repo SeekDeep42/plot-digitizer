@@ -113,6 +113,11 @@ function renderExtract(_args, result) {
     const { x, y } = result.calibration;
     lines.push(`Axis calibration: ${result.calibration.quality.toUpperCase()} — x RMSE ${num(x.rmse_px)} px, max ${num(x.max_abs_px)} px; y RMSE ${num(y.rmse_px)} px, max ${num(y.max_abs_px)} px.`);
   }
+  if (result.tick_detection && result.n_points === 0) {
+    lines.push(`x_ticks_px: ${JSON.stringify(result.tick_detection.x_ticks_px)}`);
+    lines.push(`y_ticks_px: ${JSON.stringify(result.tick_detection.y_ticks_px)}`);
+    lines.push('Verify these tick candidates and retry with explicit axis_ticks if calibration was not accepted.');
+  }
   if (result.csv_path) lines.push(`CSV written to ${result.csv_path} (${result.n_points} data rows).`);
   for (const warning of result.warnings) lines.push(`Review: ${warning}`);
   if (result.n_points === 0) lines.push('No data points were available to export.');
@@ -334,7 +339,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'extract_plot_series',
-    description: 'One-call fast path: detect circular markers in a raster image, group them into named top-to-bottom series, convert the centres through an existing axis calibration or fit supplied axis_ticks first, and optionally write tidy CSV. Supply exactly one of calibration and axis_ticks. Returns per-series numeric points and quality warnings. Review the grouping before relying on the output.',
+    description: 'One-call fast path: detect circular markers in a raster image, group them into named top-to-bottom series, calibrate and optionally write tidy CSV. For a regular framed plot with all tick values known, supply axis_values to detect ticks and fit the axes in this same call. Otherwise supply verified axis_ticks or an existing calibration. Supply exactly one of these three inputs. Returns per-series numeric points and quality warnings. Review the grouping before relying on the output.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -365,9 +370,20 @@ export function apply(ctx) {
             },
           },
         },
+        axis_values: {
+          type: 'object', additionalProperties: false, required: ['x_values', 'y_values'],
+          description: 'Fast path: use only for a regular framed plot with a known value for every tick candidate, including x frame endpoints and y bottom endpoint (excluding the top edge). Tick counts and fit must pass validation; otherwise returns candidates for review without exporting.',
+          properties: {
+            x_values: { type: 'array', items: { type: 'number' }, description: 'Verified values in left-to-right order, including both x frame edges.' },
+            y_values: { type: 'array', items: { type: 'number' }, description: 'Verified values in top-to-bottom order for y stems and bottom frame edge; omit the top frame edge.' },
+            x_scale: { type: 'string', enum: ['linear', 'log'], default: 'linear' },
+            y_scale: { type: 'string', enum: ['linear', 'log'], default: 'linear' },
+            tolerance_px: { type: 'number', default: 1 },
+          },
+        },
         axis_ticks: {
           type: 'object', additionalProperties: false, required: ['x_ticks', 'y_ticks'],
-          description: 'Alternative to calibration: fit verified labelled tick pairs and extract in the same call. Do not supply both.',
+          description: 'Alternative to axis_values or calibration: fit verified labelled tick pairs and extract in the same call.',
           properties: {
             x_ticks: { ...TICK_SCHEMA, description: 'Verified [pixel_x, data_x] pairs.' },
             y_ticks: { ...TICK_SCHEMA, description: 'Verified [pixel_y, data_y] pairs.' },

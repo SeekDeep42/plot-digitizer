@@ -9,13 +9,35 @@ The package is `@local/dsh-plot-digitizer` and its Harness entry ID is
 
 ## Digitize a plot
 
-1. Run `detect_plot_ticks` on the image to locate the frame and tick centres.
-2. Read the numeric tick labels and pass the verified pixel/value pairs as
-   `axis_ticks`, together with the series names, to `extract_plot_series`.
-   It fits the axes, detects markers, groups them, and exports calibrated CSV.
+For a regular rectangular plot with verified labels at every tick candidate,
+call `extract_plot_series` directly with the numeric axis values and series
+names. This performs tick detection, calibration, marker grouping, and CSV
+export in **one call and one image decode**.
 
-For uncertain tick assignments, call `align_plot_axes` separately to review
-the fit before extraction, then pass its result as `calibration` instead.
+```json
+{
+  "image_path": "/absolute/path/to/plot.png",
+  "axis_values": {
+    "x_values": [0, 150, 300, 450, 600, 750, 900, 1050, 1200, 1350, 1500],
+    "y_values": [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0]
+  },
+  "series_names": ["30 °C", "50 °C", "70 °C"],
+  "monotonic_check": "increasing"
+}
+```
+
+Supply x values from left to right (including both frame edges) and y values
+from top to bottom (the y stems and bottom edge, excluding the top edge).
+The values must be read from the image, not inferred from spacing. Optional
+`x_scale`, `y_scale`, and `tolerance_px` use the existing calibration options.
+The fast path stops without exporting if tick detection requests review,
+the counts do not match, or calibration residuals fail. It returns detected
+tick positions and any available fit diagnostics for review.
+
+For plots with unlabelled edges, minor ticks, ambiguous labels, or a rejected
+fast-path fit, use `detect_plot_ticks` (or the returned candidates) and pass
+verified pixel/value pairs as `axis_ticks` to `extract_plot_series`. For
+separate calibration review, `align_plot_axes` remains available.
 
 See [PERFORMANCE.md](PERFORMANCE.md) for benchmark results.
 
@@ -190,7 +212,7 @@ This is the one-call fast path for an image with verified tick labels or an exis
 Alternatively, replace `calibration` with an `axis_ticks` object containing
 `x_ticks` and `y_ticks` (each an array of verified [pixel, value] pairs), with
 optional `x_scale`, `y_scale`, and `tolerance_px` as in `align_plot_axes`.
-Do not supply both inputs. The inline mode returns the complete axis fit as
+Supply just one of `calibration`, `axis_ticks`, or `axis_values` (the one-call mode described above). The inline mode returns the complete axis fit as
 `calibration` in the structured result, including residuals and warnings.
 As with the separate mode, review results flagged `review` before use.
 

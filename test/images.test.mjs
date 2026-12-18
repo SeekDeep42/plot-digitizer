@@ -49,6 +49,16 @@ test('all three image-reading tools support JPEG, lossless WebP, and TIFF', asyn
       assert.equal(decoded.height, 286);
       assert.equal(decoded.data.length, 399 * 286 * 4);
       const result = await digitize(image_path);
+      const { tick_detection, ...automatic } = await execute('extract_plot_series', {
+        image_path,
+        axis_values: {
+          x_values: Array.from({ length: 11 }, (_, i) => i * 150),
+          y_values: Array.from({ length: 9 }, (_, i) => 0.8 - i * 0.1),
+        },
+        series_names: names, monotonic_check: 'increasing',
+      });
+      assert.deepEqual(tick_detection, result.ticks);
+      assert.deepEqual(automatic, result.series);
       assert.equal(result.ticks.n_x_ticks, 11);
       assert.equal(result.ticks.n_y_ticks, 9);
       assert.equal(result.markers.n_candidates, 69);

@@ -103,3 +103,31 @@ rather than three; the separate `align_plot_axes` path remains available.
 The inline mode returns the full calibration for review. No live DeepSeek
 Harness model latency was measured, so the call-count reduction is not a
 measured end-to-end wall-time reduction.
+
+
+## Follow-up: single-call fast path
+
+The two-call workflow decodes the same image twice, once for ticks and once
+for markers. When every detected tick has a verified value, the new optional
+`axis_values` input detects ticks and markers on the same decoded RGBA image,
+fits axes, groups markers, and exports CSV in a single plugin call. It does
+not guess labels or silently truncate an unmatched candidate list. Tick
+detection and calibration must both pass; otherwise it returns review
+diagnostics without extracting or writing a CSV. The two-call workflow is
+still available for ambiguous cases.
+
+Paired benchmark on the 399 × 286 fixture (31 alternating samples after six
+warm-ups for each path; registered tool implementation, Node 24.24.0). JPEG,
+WebP, and TIFF are re-encodings of the same fixture, not independent plots.
+
+| Image format | Two-call median | One-call median | Reduction |
+|---|---:|---:|---:|
+| PNG | 19.245 ms | 13.835 ms | 28.1% |
+| JPEG | 17.887 ms | 14.707 ms | 17.8% |
+| WebP | 24.014 ms | 19.674 ms | 18.1% |
+| TIFF | 16.244 ms | 14.487 ms | 10.8% |
+
+All four formats produce exactly the same extraction rows, fit diagnostics,
+warnings and CSV as their respective two-call paths. The model-facing call
+count drops from two to one when the fast path succeeds; the agent still
+needs to read the numeric tick labels. Live model/tool latency was not measured.

@@ -66,6 +66,12 @@ const result = {
     series_names: names,
     monotonic_check: 'increasing',
   })),
+  full_one_call_computation: measure(() => extractPlotSeries({
+    image_path: fixturePath,
+    axis_values: { x_values: xValues, y_values: yValues },
+    series_names: names,
+    monotonic_check: 'increasing',
+  })),
   full_two_call_computation: measure(() => {
     const detected = detectPlotTicks({ image_path: fixturePath });
     return extractPlotSeries({
