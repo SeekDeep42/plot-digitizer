@@ -4,9 +4,7 @@
 // centre is therefore a strong local maximum of the Euclidean distance to the
 // nearest background pixel.  Thin curves, ticks and anti-aliased text peak at
 // only ~1–2 px and disappear at the default 2.2 px radius cutoff.
-import { readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
-import { PNG } from 'pngjs';
+import { readPng } from './image.js';
 
 const INF = 1e20;
 
@@ -91,12 +89,6 @@ export function squaredDistanceTransform(mask, width, height) {
     for (let y = 0; y < height; y++) d[y * width + x] = dCol[y];
   }
   return d;
-}
-
-function decodePng(path) {
-  if (typeof path !== 'string' || path.trim() === '') throw new Error('image_path must be a non-empty string');
-  if (!isAbsolute(path)) throw new Error('image_path must be an absolute path');
-  return PNG.sync.read(readFileSync(path));
 }
 
 function pixelDarkness(png, index) {
@@ -242,9 +234,8 @@ export function detectMarkerCentres(png, options = {}) {
   return candidates;
 }
 
-/** Model-facing implementation: read an absolute PNG path and return candidates. */
-export function detectPlotMarkers(args) {
-  const png = decodePng(args.image_path);
+/** Return candidates from a decoded image, or synchronously read a PNG path. */
+export function detectPlotMarkers(args, png = readPng(args.image_path)) {
   const region = args.region;
   const candidates = detectMarkerCentres(png, {
     darknessThreshold: args.darkness_threshold ?? 100,

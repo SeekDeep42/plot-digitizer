@@ -1,6 +1,6 @@
 # PlotDigitizer
 
-PlotDigitizer extracts calibrated data from PNG plots and exports CSV in
+PlotDigitizer extracts calibrated data from raster plots and exports CSV in
 DeepSeek Harness. It locates axis tick marks, detects filled circular data
 markers, and groups the detected points into named series.
 
@@ -9,7 +9,7 @@ The package is `@local/dsh-plot-digitizer` and its Harness entry ID is
 
 ## Digitize a plot
 
-1. Run `detect_plot_ticks` on the PNG to locate the frame and tick centres.
+1. Run `detect_plot_ticks` on the image to locate the frame and tick centres.
 2. Read the numeric tick labels and pass the verified pixel/value pairs as
    `axis_ticks`, together with the series names, to `extract_plot_series`.
    It fits the axes, detects markers, groups them, and exports calibrated CSV.
@@ -96,7 +96,7 @@ written and its path is echoed in `csv_path`.
 ## Tool 3: `detect_plot_markers`
 
 For a plot whose data symbols are filled circular markers, this tool reads an
-absolute PNG path and returns suggested source-pixel centres. It applies an
+absolute image path and returns suggested source-pixel centres. It applies an
 exact Euclidean distance transform to the dark-pixel mask, keeps compact local
 maxima, averages plateau centres, then refines each with a darkness-weighted
 centroid. Thin curves, ticks and ordinary text do not survive the default
@@ -119,7 +119,11 @@ to reject smaller dark blobs and lower it for small source-resolution markers.
 The result includes `points` (just the `[pixel_x, pixel_y]` pairs), `candidates`
 (each with an estimated `radius`), and a short text preview. Candidates are not
 calibrated and are not assigned to series; review the overlay before export.
-The current decoder accepts PNG images.
+Supported formats: PNG, JPEG/JPG, WebP, and TIFF/TIF (single frame/page only).
+Images are decoded at their stored resolution without rotation or resizing.
+PNG uses the original pngjs decoder; other formats use Sharp (requires
+Node.js 20.9+ and its platform-specific optional native dependencies). Lossy
+JPEG or WebP compression can affect subpixel accuracy.
 
 ## Tool 4: `group_plot_points`
 
@@ -168,7 +172,7 @@ without a rectangular frame may need a different measurement method.
 
 ## Tool 6: `extract_plot_series`
 
-This is the one-call fast path for a PNG with verified tick labels or an existing calibration:
+This is the one-call fast path for an image with verified tick labels or an existing calibration:
 
 ```json
 {
