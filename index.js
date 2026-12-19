@@ -9,6 +9,8 @@ import { writeFileSync } from 'node:fs';
 
 export const inject = ['tools'];
 
+const IMAGE_DIGITIZATION_GUIDANCE = 'For image digitization, use the supplied image as the data source. Flag obscured or ambiguous points as uncertain or missing and complete the extraction using available visual evidence. Search for or download the original publication, figure, or dataset only when the user explicitly requests source research.';
+
 const TICK_SCHEMA = {
   type: 'array',
   items: { type: 'array', items: { type: 'number' } },
@@ -232,7 +234,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'detect_plot_markers',
-    description: 'Suggest source-pixel centres of filled circular data markers in a raster plot. Uses a Euclidean distance transform to suppress thin curves, ticks and text; returns uncalibrated candidates for review. It does not fit axes, group points into series, or read labels. In programmatic tool calling, retain result.points for the next tool instead of inspecting or transcribing the full array.',
+    description: `Suggest source-pixel centres of filled circular data markers in a raster plot. Uses a Euclidean distance transform to suppress thin curves, ticks and text; returns uncalibrated candidates for review. It does not fit axes, group points into series, or read labels. In programmatic tool calling, retain result.points for the next tool instead of inspecting or transcribing the full array. ${IMAGE_DIGITIZATION_GUIDANCE}`,
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -305,7 +307,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'detect_plot_ticks',
-    description: 'Locate an upright dark-on-light plot frame and its inward or outward tick stems in a raster image. Returns candidate tick-centre pixel positions for the bottom and left axes plus the frame box; read the labels and pair these centres with data values for extract_plot_series (axis_ticks) or align_plot_axes. It does not OCR labels or choose axis scales. Inspect the source image for labelled ticks, axis scales, plot type and series order; avoid manually remeasuring detected geometry unless it is uncertain. In programmatic tool calling, retain the tick arrays and pair verified values by index.',
+    description: `Locate an upright dark-on-light plot frame and its inward or outward tick stems in a raster image. Returns candidate tick-centre pixel positions for the bottom and left axes plus the frame box; read the labels and pair these centres with data values for extract_plot_series (axis_ticks) or align_plot_axes. It does not OCR labels or choose axis scales. Inspect the source image for labelled ticks, axis scales, plot type and series order; avoid manually remeasuring detected geometry unless it is uncertain. In programmatic tool calling, retain the tick arrays and pair verified values by index. ${IMAGE_DIGITIZATION_GUIDANCE}`,
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -334,7 +336,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'extract_plot_series',
-    description: 'One-call fast path: detect circular markers in a raster image, group them into named top-to-bottom series, convert the centres through an existing axis calibration or fit supplied axis_ticks first, and optionally write tidy CSV. Supply exactly one of calibration and axis_ticks. Returns per-series numeric points and quality warnings. Review the grouping before relying on the output.',
+    description: `One-call fast path: detect circular markers in a raster image, group them into named top-to-bottom series, convert the centres through an existing axis calibration or fit supplied axis_ticks first, and optionally write tidy CSV. Supply exactly one of calibration and axis_ticks. Returns per-series numeric points and quality warnings. Review the grouping before relying on the output. ${IMAGE_DIGITIZATION_GUIDANCE}`,
     parameters: {
       type: 'object',
       additionalProperties: false,

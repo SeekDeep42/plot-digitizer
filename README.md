@@ -9,6 +9,11 @@ The package is `@local/dsh-plot-digitizer` and its Harness entry ID is
 
 ## Digitize a plot
 
+Use the supplied image as the data source. Flag obscured or ambiguous points
+as uncertain or missing and complete the extraction using available visual
+evidence. Search for or download the original publication, figure, or dataset
+only when the user explicitly requests source research.
+
 1. Run `detect_plot_ticks` on the image to locate the frame and tick centres.
 2. Read the numeric tick labels and pass the verified pixel/value pairs as
    `axis_ticks`, together with the series names, to `extract_plot_series`.
