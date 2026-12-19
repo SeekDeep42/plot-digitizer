@@ -14,6 +14,9 @@ as uncertain or missing and complete the extraction using available visual
 evidence. Search for or download the original publication, figure, or dataset
 only when the user explicitly requests source research.
 
+Use the tidy CSV as the data deliverable. Write it with `csv_path` and
+present that file. Skip Excel (`.xlsx`) workbook generation.
+
 1. Inspect the image and call `identify_chart_type` with the visible data
    marks, axis types, marker shapes, and series layout. Use its extraction
    route to choose the next tool.

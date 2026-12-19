@@ -13,7 +13,9 @@ import { writeFileSync } from 'node:fs';
 
 export const inject = ['tools'];
 
-const IMAGE_DIGITIZATION_GUIDANCE = 'For image digitization, first use identify_chart_type with visually observed features to choose a suitable extraction route. Use the supplied image as the data source. Flag obscured or ambiguous points as uncertain or missing and complete the extraction using available visual evidence. Search for or download the original publication, figure, or dataset only when the user explicitly requests source research.';
+const CSV_DATA_OUTPUT_GUIDANCE = 'Write and present the tidy CSV as the data deliverable using csv_path. Skip Excel (.xlsx) workbook generation.';
+
+const IMAGE_DIGITIZATION_GUIDANCE = `For image digitization, first use identify_chart_type with visually observed features to choose a suitable extraction route. Use the supplied image as the data source. Flag obscured or ambiguous points as uncertain or missing and complete the extraction using available visual evidence. Search for or download the original publication, figure, or dataset only when the user explicitly requests source research. ${CSV_DATA_OUTPUT_GUIDANCE}`;
 
 const TICK_SCHEMA = {
   type: 'array',
@@ -65,6 +67,7 @@ function renderPicks(_args, result) {
   }
   if (result.csv_path) lines.push(`CSV written to ${result.csv_path} (${result.n_points} data rows).`);
   else lines.push('Pass csv_path to write the tidy CSV, or use the csv field in the structured result.');
+  lines.push(CSV_DATA_OUTPUT_GUIDANCE);
   const preview = result.series.flatMap(series => series.points.map(point => ({ name: series.name, ...point })));
   for (const item of preview.slice(0, 12)) {
     lines.push(`${item.name}: pixel [${num(item.pixel[0], 8)}, ${num(item.pixel[1], 8)}] -> x=${num(item.x, 8)}, y=${num(item.y, 8)}`);
@@ -129,6 +132,7 @@ function renderExtract(_args, result) {
   for (const warning of result.warnings) lines.push(`Review: ${warning}`);
   if (result.n_points === 0) lines.push('No data points were available to export.');
   else lines.push('The numeric series and CSV text are in the structured result; review the grouping before relying on it.');
+  if (result.n_points > 0) lines.push(CSV_DATA_OUTPUT_GUIDANCE);
   return [{ type: 'text', text: lines.join('\n') }];
 }
 
@@ -247,7 +251,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'pick_plot_points',
-    description: 'Convert picked source-image pixels into calibrated data rows using the fitted axes, optionally sort by x, check monotonicity, and write a tidy CSV. Call align_plot_axes first and pass its x/y calibration fields; this tool converts supplied picks but does not choose pixels. In programmatic tool calling, pass the fit and named point arrays directly; inspect counts, ranges and warnings, not the full CSV.',
+    description: `Convert picked source-image pixels into calibrated data rows using the fitted axes, optionally sort by x, check monotonicity, and write a tidy CSV. Call align_plot_axes first and pass its x/y calibration fields; this tool converts supplied picks but does not choose pixels. In programmatic tool calling, pass the fit and named point arrays directly; inspect counts, ranges and warnings, not the full CSV. ${CSV_DATA_OUTPUT_GUIDANCE}`,
     parameters: {
       type: 'object',
       additionalProperties: false,

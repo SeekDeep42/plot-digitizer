@@ -145,4 +145,6 @@ test('pick_plot_points writes the tidy CSV through the registered tool', async (
   assert.equal(value.csv_path, target);
   assert.equal(readFileSync(target, 'utf8'), value.csv);
   assert.match(picker.output.render({}, value)[0].text, /CSV written to/);
+  assert.match(picker.description, /Skip Excel \(\.xlsx\) workbook generation/);
+  assert.match(picker.output.render({}, value)[0].text, /Skip Excel \(\.xlsx\) workbook generation/);
 });

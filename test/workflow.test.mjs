@@ -87,6 +87,8 @@ test('the combined tool writes CSV and reports a review when the monotonic check
   assert.match(text, /Extracted series: PASS/);
   assert.match(text, /30 °C: 30 points/);
   assert.match(text, /CSV written to/);
+  assert.match(tool.description, /Skip Excel \(\.xlsx\) workbook generation/);
+  assert.match(text, /Skip Excel \(\.xlsx\) workbook generation/);
 
   const wrongDirection = await tool.execute({
     image_path: fixturePath,
