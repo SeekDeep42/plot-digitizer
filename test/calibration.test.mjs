@@ -58,9 +58,9 @@ test('registers a model-callable, self-contained tool definition', async () => {
   assert.deepEqual(inject, ['tools']);
   assert.deepEqual(
     definitions.map(tool => tool.name),
-    ['align_plot_axes', 'pick_plot_points', 'detect_plot_markers', 'group_plot_points', 'detect_plot_ticks', 'extract_plot_series'],
+    ['identify_chart_type', 'align_plot_axes', 'pick_plot_points', 'detect_plot_markers', 'group_plot_points', 'detect_plot_ticks', 'extract_plot_series'],
   );
-  const definition = definitions[0];
+  const definition = definitions.find(tool => tool.name === 'align_plot_axes');
   assert.equal(definition.name, 'align_plot_axes');
   assert.equal(definition.parameters.type, 'object');
   assert.deepEqual(definition.parameters.required, ['x_ticks', 'y_ticks']);

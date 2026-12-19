@@ -12,6 +12,7 @@
   "files": [
     "index.js",
     "image.js",
+    "chart-types.js",
     "calibration.js",
     "picking.js",
     "markers.js",

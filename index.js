@@ -5,11 +5,14 @@ import { groupPlotPoints } from './grouping.js';
 import { detectPlotTicks } from './ticks.js';
 import { extractPlotSeries } from './workflow.js';
 import { readImage } from './image.js';
+import {
+  identifyChartType, MARK_TYPES, AXIS_TYPES, BAR_LAYOUTS, MARKER_SHAPES, SERIES_LAYOUTS,
+} from './chart-types.js';
 import { writeFileSync } from 'node:fs';
 
 export const inject = ['tools'];
 
-const IMAGE_DIGITIZATION_GUIDANCE = 'For image digitization, use the supplied image as the data source. Flag obscured or ambiguous points as uncertain or missing and complete the extraction using available visual evidence. Search for or download the original publication, figure, or dataset only when the user explicitly requests source research.';
+const IMAGE_DIGITIZATION_GUIDANCE = 'For image digitization, first use identify_chart_type with visually observed features to choose a suitable extraction route. Use the supplied image as the data source. Flag obscured or ambiguous points as uncertain or missing and complete the extraction using available visual evidence. Search for or download the original publication, figure, or dataset only when the user explicitly requests source research.';
 
 const TICK_SCHEMA = {
   type: 'array',
@@ -122,7 +125,63 @@ function renderExtract(_args, result) {
   return [{ type: 'text', text: lines.join('\n') }];
 }
 
+function renderChartType(_args, result) {
+  const lines = [
+    `Chart type: ${result.chart_type} (${result.quality.toUpperCase()}).`,
+    `Visible marks: ${result.observations.marks.join(', ')}; axes: x ${result.observations.x_axis}, y ${result.observations.y_axis}.`,
+    `Extraction route: ${result.extraction.method}${result.extraction.tool ? ` — ${result.extraction.tool}` : ''}.`,
+    result.extraction.guidance,
+  ];
+  for (const warning of result.warnings) lines.push(`Review: ${warning}`);
+  return [{ type: 'text', text: lines.join('\n') }];
+}
+
 export function apply(ctx) {
+  ctx.effect(() => ctx.tools.register({
+    name: 'identify_chart_type',
+    description: 'First step for digitizing an image. Inspect the supplied image and provide the visible chart features; this tool classifies those observations, flags ambiguous chart types, and recommends an available extraction route. Classify once before choosing a detector. Use unknown for unclear features. No additional image analysis or external research is required for this step.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['marks'],
+      properties: {
+        marks: {
+          type: 'array',
+          items: { type: 'string', enum: MARK_TYPES },
+          description: 'All visible data marks in a single plot: point markers, lines, bars, error bars, pie sectors, or colored cells. Exclude axes, grid lines, legend symbols and text. Include both point and line for plots showing markers and connecting or fitted lines.',
+        },
+        x_axis: { type: 'string', enum: AXIS_TYPES, description: 'Observed horizontal axis type. Use none if absent or unknown if unclear.' },
+        y_axis: { type: 'string', enum: AXIS_TYPES, description: 'Observed vertical axis type. Use none if absent or unknown if unclear.' },
+        bar_layout: {
+          type: 'string',
+          enum: BAR_LAYOUTS,
+          description: 'For bars: separate bars, stacked segments, numeric interval bins (histogram), or unknown. Verify bin labels; touching bars alone do not establish a histogram.',
+        },
+        marker_shapes: {
+          type: 'array',
+          items: { type: 'string', enum: MARKER_SHAPES },
+          description: 'For point markers, include all visually observed shapes. Distinguish filled from hollow circles.',
+        },
+        series_layout: {
+          type: 'string',
+          enum: SERIES_LAYOUTS,
+          description: 'For point or line series: a single series, multiple smooth non-crossing series, other arrangements, or unknown.',
+        },
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: renderChartType,
+    },
+    host: 'independent',
+    isConcurrencySafe: () => true,
+    timeoutMs: 5000,
+    presentCall: () => ({ card: 'generic', title: 'Identify chart type', kind: 'other' }),
+    execute(args) {
+      return Promise.resolve(identifyChartType(args));
+    },
+  }));
+
   ctx.effect(() => ctx.tools.register({
     name: 'align_plot_axes',
     description: 'Fit a linear or log plot-axis calibration from tick centres, report pixel residuals, and optionally convert pixel coordinates to data values. Supply at least three widely spaced ticks per axis when possible; this tool computes the calibration but does not detect ticks in an image.',

@@ -14,13 +14,64 @@ as uncertain or missing and complete the extraction using available visual
 evidence. Search for or download the original publication, figure, or dataset
 only when the user explicitly requests source research.
 
-1. Run `detect_plot_ticks` on the image to locate the frame and tick centres.
-2. Read the numeric tick labels and pass the verified pixel/value pairs as
-   `axis_ticks`, together with the series names, to `extract_plot_series`.
-   It fits the axes, detects markers, groups them, and exports calibrated CSV.
+1. Inspect the image and call `identify_chart_type` with the visible data
+   marks, axis types, marker shapes, and series layout. Use its extraction
+   route to choose the next tool.
+2. For `circular_markers`, run `detect_plot_ticks` to locate the frame and tick
+   centres. Read the numeric tick labels and pass the verified pixel/value
+   pairs as `axis_ticks`, together with the series names, to
+   `extract_plot_series`. It fits the axes, detects markers, groups them, and
+   exports calibrated CSV.
+3. For `manual_points`, follow the manual data-picking workflow below.
+   Other chart types may be identified even when a dedicated extractor
+   is unavailable.
 
 For uncertain tick assignments, call `align_plot_axes` separately to review
 the fit before extraction, then pass its result as `calibration` instead.
+
+## Identify the chart type
+
+`identify_chart_type` classifies features observed by the model in the
+supplied image. It is a pure function and requires no additional image
+decode, pixel measurement, or network access. It returns a chart type,
+classification warnings, and the extraction route currently supported.
+
+For example, on a line plot with magenta circular, black square, and blue
+triangular markers and numeric axes:
+
+```json
+{
+  "marks": ["point", "line"],
+  "x_axis": "numeric",
+  "y_axis": "numeric",
+  "marker_shapes": ["filled_circle", "square", "triangle"],
+  "series_layout": "smooth_non_crossing"
+}
+```
+
+The result is `line_with_markers` with the `manual_points` route
+(`pick_plot_points`). A single series or multiple smooth non-crossing series
+using only filled circular markers can use `circular_markers`
+(`extract_plot_series`).
+
+| Observed chart | Identified type |
+| --- | --- |
+| Point markers | `scatter` |
+| Points and lines | `line_with_markers` |
+| Lines without markers | `line` |
+| Separate bars | `bar` |
+| Stacked segments | `stacked_bar` |
+| Bars representing numeric bins | `histogram` |
+| Points, lines or bars with error bars | `error_bar` |
+| Pie sectors | `pie` |
+| Colored cells | `heatmap` |
+| Multiple incompatible mark families | `mixed` |
+| Unclear or unrecognized data marks | `unknown` |
+
+The existing automatic extraction engine supports filled circular markers
+with a single or smooth non-crossing series layout and numeric axes.
+Continuous curves and other marker shapes can use numeric manual point
+picking. Additional chart-specific extraction methods can be added separately.
 
 See [PERFORMANCE.md](PERFORMANCE.md) for benchmark results.
 
@@ -33,15 +84,25 @@ structured results between programs and use `inspect` for small summaries.
 No plugin-specific orchestration or new tool is required. If this mode is
 unavailable, use the same independent tools directly.
 
-Inspect the original image for plot type, labels, scales, legend, and series
-ordering. Use the applicable detectors; do not repeat manual pixel measurement
-or tune parameters unless the detected geometry or quality is uncertain.
+Inspect the original image for chart type, labels, scales, legend, and series
+ordering. Call `identify_chart_type` with the visual observations to choose the
+applicable detectors; do not repeat manual pixel measurement or tune
+parameters unless the detected geometry or quality is uncertain.
 
 For example, for the filled-circle fixture `test/fixtures/13.2.png`, run the
 following in successive `run_code` calls (replace absolute paths as needed):
 
 ```ts
 const image_path = "/absolute/path/to/13.2.png";
+const chart = await tools.identify_chart_type({
+  marks: ["point", "line"],
+  x_axis: "numeric", y_axis: "numeric",
+  marker_shapes: ["filled_circle"],
+  series_layout: "smooth_non_crossing"
+});
+inspect({chartType: chart.chart_type, extraction: chart.extraction, warnings: chart.warnings});
+if (chart.extraction.method !== "circular_markers")
+  throw new Error("Choose the extraction route indicated by chart identification");
 const [ticks, markers] = await Promise.all([
   tools.detect_plot_ticks({image_path}),
   tools.detect_plot_markers({image_path})
@@ -115,6 +176,7 @@ resets that environment, re-create them before continuing.
 1. **Inspect the source image at its native pixel coordinates.** Use computer
    use, `read_image`, or an image-analysis helper to view tick marks and data
    symbols. Record coordinates in the original image, not in a resized preview.
+   Use `identify_chart_type` to confirm manual point picking is appropriate.
 2. **Measure axis ticks.** For each x tick record `[pixel_x, data_x]`; for each
    y tick record `[pixel_y, data_y]`. Prefer three or more widely spaced ticks
    per axis.
