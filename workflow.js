@@ -3,6 +3,7 @@ import { alignAxes } from './calibration.js';
 import { CSV_HEADER, normaliseCalibration, pickPlotPoints } from './picking.js';
 import { detectPlotMarkers } from './markers.js';
 import { groupPlotPoints } from './grouping.js';
+import { pointExtractionResult } from './extraction-result.js';
 
 /**
  * Detect circular markers, group them into named top-to-bottom series, convert
@@ -18,7 +19,7 @@ export function extractPlotSeries(args, image) {
   const detection = detectPlotMarkers(args, image);
   if (detection.n_candidates === 0) {
     const fit = normaliseCalibration(calibration);
-    return {
+    const result = {
       quality: 'review',
       n_candidates: 0,
       n_series: 0,
@@ -29,6 +30,10 @@ export function extractPlotSeries(args, image) {
       ...(inline ? { calibration } : {}),
       csv: `${CSV_HEADER}\n`,
     };
+    if (args.include_extraction_result) {
+      result.extraction_result = pointExtractionResult(result, 'circular_markers', { x: fit.x, y: fit.y });
+    }
+    return result;
   }
   const grouping = groupPlotPoints({
     points: detection.points,
@@ -49,7 +54,7 @@ export function extractPlotSeries(args, image) {
     curve_fit_rmse_px: grouping.series[index].rmse_px,
     curve_fit_monotonic_violations: grouping.series[index].monotonic_violations,
   }));
-  return {
+  const result = {
     quality: warnings.length === 0 ? 'pass' : 'review',
     n_candidates: detection.n_candidates,
     n_series: picking.n_series,
@@ -60,4 +65,8 @@ export function extractPlotSeries(args, image) {
     ...(inline ? { calibration } : {}),
     csv: picking.csv,
   };
+  if (args.include_extraction_result) {
+    result.extraction_result = pointExtractionResult(result, 'circular_markers', picking.calibration);
+  }
+  return result;
 }

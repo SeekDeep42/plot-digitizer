@@ -33,8 +33,8 @@ the fit before extraction, then pass its result as `calibration` instead.
 
 `identify_chart_type` classifies features observed by the model in the
 supplied image. It is a pure function and requires no additional image
-decode, pixel measurement, or network access. It returns a chart type,
-classification warnings, and the extraction route currently supported.
+decode, pixel measurement, or network access. It returns a versioned `chart_spec`, chart type, classification warnings,
+and the extraction route currently supported.
 
 For example, on a line plot with magenta circular, black square, and blue
 triangular markers and numeric axes:
@@ -63,6 +63,8 @@ using only filled circular markers can use `circular_markers`
 | Stacked segments | `stacked_bar` |
 | Bars representing numeric bins | `histogram` |
 | Points, lines or bars with error bars | `error_bar` |
+| Interval marks | `interval` |
+| Filled areas | `area` |
 | Pie sectors | `pie` |
 | Colored cells | `heatmap` |
 | Multiple incompatible mark families | `mixed` |
@@ -72,6 +74,50 @@ The existing automatic extraction engine supports filled circular markers
 with a single or smooth non-crossing series layout and numeric axes.
 Continuous curves and other marker shapes can use numeric manual point
 picking. Additional chart-specific extraction methods can be added separately.
+
+### Chart specification and extraction result
+
+Optional `coordinate_system`, `x_scale`, `y_scale`, and `layers` make the
+classification reusable for later extraction stages. For example, a single
+chart can contain multiple mark layers:
+
+```json
+{
+  "marks": ["point", "line"],
+  "coordinate_system": "cartesian",
+  "x_axis": "numeric", "x_scale": "log",
+  "y_axis": "numeric", "y_scale": "linear",
+  "layers": [
+    {"mark": "point", "series": "A", "color": "#FF00FF", "shape": "filled_circle"},
+    {"mark": "line", "series": "B", "color": "#0000FF"}
+  ]
+}
+```
+
+The returned `chart_spec` includes `schema_version`, `chart_type`,
+`coordinate_system`, `axes`, `layers`, `bar_layout`, and `series_layout`.
+Existing identification arguments also produce this specification.
+
+Set `include_extraction_result: true` on `extract_plot_series` or
+`pick_plot_points` to receive the common, versioned `extraction_result` in
+addition to the current CSV and series output. It includes the extraction
+method, overall quality and warnings, calibration, and generic data records.
+A point record looks like this:
+
+```json
+{
+  "series": "A",
+  "values": {"x": 10, "y": 2.5},
+  "source_geometry": {"type": "point", "coordinates": [37, 82]},
+  "quality": "unassessed"
+}
+```
+
+Record values and source geometry can vary by mark type as new extractors
+are added. Individual point quality is unassessed until a detector provides
+point-level evidence. The default CSV and series outputs retain their current
+format, and the additional record data is opt-in to avoid duplicating it
+during routine extraction.
 
 See [PERFORMANCE.md](PERFORMANCE.md) for benchmark results.
 

@@ -6,7 +6,8 @@ import { detectPlotTicks } from './ticks.js';
 import { extractPlotSeries } from './workflow.js';
 import { readImage } from './image.js';
 import {
-  identifyChartType, MARK_TYPES, AXIS_TYPES, BAR_LAYOUTS, MARKER_SHAPES, SERIES_LAYOUTS,
+  identifyChartType, MARK_TYPES, AXIS_TYPES, AXIS_SCALES, COORDINATE_SYSTEMS,
+  BAR_LAYOUTS, MARKER_SHAPES, SERIES_LAYOUTS,
 } from './chart-types.js';
 import { writeFileSync } from 'node:fs';
 
@@ -25,6 +26,12 @@ const REGION_SCHEMA = {
   type: 'array',
   items: { type: 'integer' },
   description: 'Optional [x0, y0, x1, y1] half-open pixel rectangle to restrict marker detection.',
+};
+
+const EXTRACTION_RESULT_SCHEMA = {
+  type: 'boolean',
+  default: false,
+  description: 'Include the versioned extraction_result for downstream chart processing.',
 };
 
 function num(value, digits = 6) {
@@ -129,6 +136,7 @@ function renderChartType(_args, result) {
   const lines = [
     `Chart type: ${result.chart_type} (${result.quality.toUpperCase()}).`,
     `Visible marks: ${result.observations.marks.join(', ')}; axes: x ${result.observations.x_axis}, y ${result.observations.y_axis}.`,
+    `Chart specification: ${result.chart_spec.coordinate_system}, ${result.chart_spec.layers.length} layer(s) in the structured result.`,
     `Extraction route: ${result.extraction.method}${result.extraction.tool ? ` — ${result.extraction.tool}` : ''}.`,
     result.extraction.guidance,
   ];
@@ -139,7 +147,7 @@ function renderChartType(_args, result) {
 export function apply(ctx) {
   ctx.effect(() => ctx.tools.register({
     name: 'identify_chart_type',
-    description: 'First step for digitizing an image. Inspect the supplied image and provide the visible chart features; this tool classifies those observations, flags ambiguous chart types, and recommends an available extraction route. Classify once before choosing a detector. Use unknown for unclear features. No additional image analysis or external research is required for this step.',
+    description: 'First step for digitizing an image. Inspect the supplied image and provide the visible chart features; this tool returns a reusable chart specification, flags ambiguous chart types, and recommends an available extraction route. Classify once before choosing a detector. Use unknown for unclear features. No additional image analysis or external research is required for this step.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -148,10 +156,28 @@ export function apply(ctx) {
         marks: {
           type: 'array',
           items: { type: 'string', enum: MARK_TYPES },
-          description: 'All visible data marks in a single plot: point markers, lines, bars, error bars, pie sectors, or colored cells. Exclude axes, grid lines, legend symbols and text. Include both point and line for plots showing markers and connecting or fitted lines.',
+          description: 'All visible data marks in a single plot: point markers, lines, bars, error bars, intervals, areas, pie sectors, or colored cells. Exclude axes, grid lines, legend symbols and text. Include both point and line for plots showing markers and connecting or fitted lines.',
         },
         x_axis: { type: 'string', enum: AXIS_TYPES, description: 'Observed horizontal axis type. Use none if absent or unknown if unclear.' },
         y_axis: { type: 'string', enum: AXIS_TYPES, description: 'Observed vertical axis type. Use none if absent or unknown if unclear.' },
+        coordinate_system: { type: 'string', enum: COORDINATE_SYSTEMS, description: 'Observed Cartesian or polar coordinates, if identifiable.' },
+        x_scale: { type: 'string', enum: AXIS_SCALES, description: 'Observed scale for a numeric horizontal axis.' },
+        y_scale: { type: 'string', enum: AXIS_SCALES, description: 'Observed scale for a numeric vertical axis.' },
+        layers: {
+          type: 'array',
+          description: 'Optional visual details for each observed mark and series. Cover all listed marks; omit details that are unclear.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['mark'],
+            properties: {
+              mark: { type: 'string', enum: MARK_TYPES },
+              series: { type: 'string', description: 'Observed series name, when available.' },
+              color: { type: 'string', description: 'Observed color, preferably a hex RGB value.' },
+              shape: { type: 'string', enum: MARKER_SHAPES, description: 'Observed shape for point marks.' },
+            },
+          },
+        },
         bar_layout: {
           type: 'string',
           enum: BAR_LAYOUTS,
@@ -264,6 +290,7 @@ export function apply(ctx) {
         },
         sort_by_x: { type: 'boolean', default: true, description: 'Sort picks by calibrated x ascending; default true.' },
         monotonic_check: { type: 'string', enum: ['none', 'increasing', 'decreasing'], default: 'none', description: 'Optional y-monotonicity check in sorted x order.' },
+        include_extraction_result: EXTRACTION_RESULT_SCHEMA,
         csv_path: { type: 'string', description: 'Optional absolute path for writing the tidy CSV columns series,x,y,pixel_x,pixel_y.' },
       },
     },
@@ -450,6 +477,7 @@ export function apply(ctx) {
         restarts: { type: 'integer', default: 32, description: 'Deterministic grouping restarts (1–128); default 32.' },
         max_iterations: { type: 'integer', default: 80, description: 'Maximum grouping iterations per restart (1–500); default 80.' },
         monotonic_check: { type: 'string', enum: ['none', 'increasing', 'decreasing'], default: 'none', description: 'Optional data-y monotonicity check in sorted x order.' },
+        include_extraction_result: EXTRACTION_RESULT_SCHEMA,
         csv_path: { type: 'string', description: 'Optional absolute path for writing tidy CSV columns series,x,y,pixel_x,pixel_y.' },
       },
     },

@@ -110,3 +110,54 @@ test('registers an independent model-callable identification step and renders it
   assert.match(definitions.get('detect_plot_ticks').description, /first use identify_chart_type/);
   assert.match(definitions.get('extract_plot_series').description, /first use identify_chart_type/);
 });
+
+test('returns a composable chart specification and derives routing from observed layers', () => {
+  const layers = [
+    { mark: 'point', series: 'Series A', color: '#FF00FF', shape: 'filled_circle' },
+    { mark: 'point', series: 'Series B', color: '#0000FF', shape: 'triangle' },
+    { mark: 'line', series: 'Series A', color: '#FF00FF' },
+  ];
+  const result = identifyChartType({
+    ...numericAxes,
+    marks: ['point', 'line'],
+    x_scale: 'log',
+    y_scale: 'linear',
+    layers,
+    series_layout: 'other',
+  });
+  assert.deepEqual(result.chart_spec, {
+    schema_version: 1,
+    chart_type: 'line_with_markers',
+    coordinate_system: 'cartesian',
+    axes: { x: { type: 'numeric', scale: 'log' }, y: { type: 'numeric', scale: 'linear' } },
+    layers,
+    bar_layout: 'unknown',
+    series_layout: 'other',
+  });
+  assert.deepEqual(result.observations.marker_shapes, ['filled_circle', 'triangle']);
+  assert.equal(result.extraction.method, 'manual_points');
+
+  const legacy = identifyChartType({ marks: ['point'], marker_shapes: ['filled_circle'], series_layout: 'single' });
+  assert.deepEqual(legacy.chart_spec.layers, [{ mark: 'point', shape: 'filled_circle' }]);
+  assert.equal(legacy.extraction.tool, 'extract_plot_series');
+
+  const pie = identifyChartType({ marks: ['sector'], x_axis: 'none', y_axis: 'none' });
+  assert.equal(pie.chart_spec.coordinate_system, 'polar');
+  assert.deepEqual(pie.chart_spec.axes.x, { type: 'none' });
+
+  const bar = identifyChartType({ marks: ['bar'], x_axis: 'categorical', y_axis: 'numeric', y_scale: 'linear', bar_layout: 'stacked' });
+  assert.equal(bar.chart_spec.chart_type, 'stacked_bar');
+  assert.deepEqual(bar.chart_spec.axes.x, { type: 'categorical' });
+  assert.deepEqual(bar.chart_spec.layers, [{ mark: 'bar' }]);
+  assert.equal(bar.extraction.tool, null);
+  assert.equal(identifyChartType({ marks: ['area'] }).chart_spec.chart_type, 'area');
+  assert.equal(identifyChartType({ marks: ['interval'] }).chart_spec.chart_type, 'interval');
+  assert.equal(identifyChartType({ marks: ['point'], coordinate_system: 'polar' }).extraction.tool, null);
+});
+
+test('rejects inconsistent layers and axis scales', () => {
+  assert.throws(() => identifyChartType({ marks: ['point'], layers: [{ mark: 'line' }] }), /observed mark/);
+  assert.throws(() => identifyChartType({ marks: ['point', 'line'], layers: [{ mark: 'point' }] }), /cover every observed mark/);
+  assert.throws(() => identifyChartType({ marks: ['point'], marker_shapes: ['filled_circle'], layers: [{ mark: 'point', shape: 'triangle' }] }), /must agree/);
+  assert.throws(() => identifyChartType({ marks: ['point'], x_axis: 'categorical', x_scale: 'linear' }), /requires a numeric or unknown axis/);
+});

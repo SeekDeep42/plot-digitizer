@@ -1,5 +1,6 @@
 // Convert picked source-image pixels into calibrated data rows.
 import { valueFromPixel } from './calibration.js';
+import { pointExtractionResult } from './extraction-result.js';
 
 const SCALES = new Set(['linear', 'log']);
 const MONOTONIC_CHECKS = new Set(['none', 'increasing', 'decreasing']);
@@ -139,7 +140,7 @@ export function pickPlotPoints(args) {
     });
   }
 
-  return {
+  const result = {
     quality: allWarnings.length === 0 ? 'pass' : 'review',
     n_series: series.length,
     n_points: totalPoints,
@@ -148,4 +149,8 @@ export function pickPlotPoints(args) {
     warnings: allWarnings,
     csv: `${csvLines.join('\n')}\n`,
   };
+  if (args.include_extraction_result) {
+    result.extraction_result = pointExtractionResult(result, 'manual_points', result.calibration);
+  }
+  return result;
 }

@@ -1,8 +1,10 @@
 // Classify visually observed chart features and choose an available extraction route.
 // The model reads the supplied image; this function applies a deterministic taxonomy.
 
-export const MARK_TYPES = ['point', 'line', 'bar', 'error_bar', 'sector', 'cell', 'other', 'unknown'];
+export const MARK_TYPES = ['point', 'line', 'bar', 'error_bar', 'interval', 'area', 'sector', 'cell', 'other', 'unknown'];
 export const AXIS_TYPES = ['numeric', 'categorical', 'none', 'unknown'];
+export const AXIS_SCALES = ['linear', 'log', 'unknown'];
+export const COORDINATE_SYSTEMS = ['cartesian', 'polar', 'unknown'];
 export const BAR_LAYOUTS = ['separate', 'stacked', 'numeric_bins', 'unknown'];
 export const MARKER_SHAPES = ['filled_circle', 'hollow_circle', 'square', 'triangle', 'diamond', 'cross', 'other', 'unknown'];
 export const SERIES_LAYOUTS = ['single', 'smooth_non_crossing', 'other', 'unknown'];
@@ -20,6 +22,40 @@ function options(value, choices, name) {
   return [...new Set(value)];
 }
 
+function normaliseLayers(raw, marks) {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error('layers must be a non-empty array');
+  const layers = raw.map((layer, index) => {
+    if (!layer || typeof layer !== 'object' || !marks.includes(layer.mark)) {
+      throw new Error(`layers[${index}].mark must match an observed mark`);
+    }
+    const result = { mark: layer.mark };
+    for (const key of ['series', 'color']) {
+      if (layer[key] === undefined) continue;
+      if (typeof layer[key] !== 'string' || layer[key].trim() === '') {
+        throw new Error(`layers[${index}].${key} must be a non-empty string`);
+      }
+      result[key] = layer[key].trim();
+    }
+    if (layer.shape !== undefined) {
+      if (layer.mark !== 'point') throw new Error('layer shape requires a point mark');
+      result.shape = option(layer.shape, MARKER_SHAPES, `layers[${index}].shape`);
+    }
+    return result;
+  });
+  if (marks.some(mark => !layers.some(layer => layer.mark === mark))) {
+    throw new Error('layers must cover every observed mark');
+  }
+  return layers;
+}
+
+function axisSpec(type, scale, name) {
+  const resolvedScale = option(scale, AXIS_SCALES, name);
+  if (type === 'numeric' || type === 'unknown') return { type, scale: resolvedScale };
+  if (resolvedScale !== 'unknown') throw new Error(`${name} requires a numeric or unknown axis`);
+  return { type };
+}
+
 function classifyMarks(marks, barLayout, warnings) {
   const hasPoint = marks.includes('point');
   const hasLine = marks.includes('line');
@@ -27,7 +63,9 @@ function classifyMarks(marks, barLayout, warnings) {
   const hasErrorBar = marks.includes('error_bar');
   const hasSector = marks.includes('sector');
   const hasCell = marks.includes('cell');
-  const families = [hasPoint || hasLine, hasBar, hasSector, hasCell].filter(Boolean).length;
+  const hasInterval = marks.includes('interval');
+  const hasArea = marks.includes('area');
+  const families = [hasPoint || hasLine, hasBar, hasSector, hasCell, hasInterval, hasArea].filter(Boolean).length;
 
   if (marks.includes('unknown') || marks.includes('other') || families === 0) {
     warnings.push('Chart marks are uncertain or outside the known types; verify the visible marks.');
@@ -40,6 +78,8 @@ function classifyMarks(marks, barLayout, warnings) {
   if (hasErrorBar) return 'error_bar';
   if (hasSector) return 'pie';
   if (hasCell) return 'heatmap';
+  if (hasInterval) return 'interval';
+  if (hasArea) return 'area';
   if (hasBar) {
     if (barLayout === 'stacked') return 'stacked_bar';
     if (barLayout === 'numeric_bins') return 'histogram';
@@ -52,10 +92,10 @@ function classifyMarks(marks, barLayout, warnings) {
   return hasPoint ? 'scatter' : 'line';
 }
 
-function extractionRoute(chartType, xAxis, yAxis, markerShapes, seriesLayout) {
+function extractionRoute(chartType, xAxis, yAxis, markerShapes, seriesLayout, coordinateSystem) {
   const isPointChart = chartType === 'scatter' || chartType === 'line_with_markers';
   const numericAxesPossible = [xAxis, yAxis].every(axis => axis === 'numeric' || axis === 'unknown');
-  if ((isPointChart || chartType === 'line') && numericAxesPossible) {
+  if ((isPointChart || chartType === 'line') && numericAxesPossible && coordinateSystem === 'cartesian') {
     const filledCircles = markerShapes.length === 1 && markerShapes[0] === 'filled_circle';
     const groupingSupported = seriesLayout === 'single' || seriesLayout === 'smooth_non_crossing';
     if (isPointChart && filledCircles && groupingSupported) {
@@ -89,9 +129,16 @@ export function identifyChartType(args) {
   const xAxis = option(args.x_axis, AXIS_TYPES, 'x_axis');
   const yAxis = option(args.y_axis, AXIS_TYPES, 'y_axis');
   const barLayout = option(args.bar_layout, BAR_LAYOUTS, 'bar_layout');
+  const layers = normaliseLayers(args.layers, marks);
+  const layerShapes = layers?.filter(layer => layer.mark === 'point').map(layer => layer.shape ?? 'unknown') ?? [];
   const markerShapes = args.marker_shapes === undefined
-    ? ['unknown']
+    ? [...new Set(layerShapes.length ? layerShapes : ['unknown'])]
     : options(args.marker_shapes, MARKER_SHAPES, 'marker_shapes');
+  const layerShapesComplete = layerShapes.length > 0 && !layerShapes.includes('unknown');
+  if (layerShapes.some(shape => shape !== 'unknown' && !markerShapes.includes(shape))
+      || (layerShapesComplete && markerShapes.some(shape => !layerShapes.includes(shape)))) {
+    throw new Error('marker_shapes must agree with point layer shapes');
+  }
   const seriesLayout = option(args.series_layout, SERIES_LAYOUTS, 'series_layout');
   const warnings = [];
 
@@ -101,6 +148,25 @@ export function identifyChartType(args) {
   }
 
   const chartType = classifyMarks(marks, barLayout, warnings);
+  let coordinateSystem = option(args.coordinate_system, COORDINATE_SYSTEMS, 'coordinate_system');
+  if (args.coordinate_system === undefined) {
+    if (chartType === 'pie') coordinateSystem = 'polar';
+    else if (!marks.includes('sector') && chartType !== 'unknown') coordinateSystem = 'cartesian';
+  }
+  const chartSpec = {
+    schema_version: 1,
+    chart_type: chartType,
+    coordinate_system: coordinateSystem,
+    axes: {
+      x: axisSpec(xAxis, args.x_scale, 'x_scale'),
+      y: axisSpec(yAxis, args.y_scale, 'y_scale'),
+    },
+    layers: layers ?? marks.flatMap(mark => mark === 'point'
+      ? markerShapes.map(shape => ({ mark, shape }))
+      : [{ mark }]),
+    bar_layout: barLayout,
+    series_layout: seriesLayout,
+  };
   if (chartType === 'histogram' && xAxis !== 'numeric' && yAxis !== 'numeric') {
     warnings.push('Verify the numeric bin axis before treating the chart as a histogram.');
   }
@@ -123,7 +189,8 @@ export function identifyChartType(args) {
       marker_shapes: markerShapes,
       series_layout: seriesLayout,
     },
-    extraction: extractionRoute(chartType, xAxis, yAxis, markerShapes, seriesLayout),
+    chart_spec: chartSpec,
+    extraction: extractionRoute(chartType, xAxis, yAxis, markerShapes, seriesLayout, coordinateSystem),
     warnings,
   };
 }

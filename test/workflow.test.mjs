@@ -176,3 +176,47 @@ test('inline tick calibration still exposes review warnings and rejects ambiguou
   assert.throws(() => extractPlotSeries({ ...args, axis_ticks, calibration: alignAxes(axis_ticks) }), /not both/);
   assert.throws(() => extractPlotSeries({ ...args, axis_ticks: {} }), /x_ticks needs at least two/);
 });
+
+test('manual and automatic results expose an opt-in common extraction record format', async () => {
+  const definitions = new Map();
+  apply({
+    tools: { register(tool) { definitions.set(tool.name, tool); } },
+    effect(setup) { setup(); },
+  });
+  const tool = definitions.get('extract_plot_series');
+  const args = {
+    image_path: fixturePath,
+    axis_ticks: fixtureTicks(),
+    series_names: names,
+  };
+  const original = await tool.execute(args);
+  const { extraction_result: common, ...extended } = await tool.execute({ ...args, include_extraction_result: true });
+  assert.deepEqual(extended, original);
+  assert.equal(common.schema_version, 1);
+  assert.equal(common.coordinate_system, 'cartesian');
+  assert.equal(common.method, 'circular_markers');
+  assert.equal(common.quality, original.quality);
+  assert.deepEqual(common.warnings, original.warnings);
+  assert.equal(common.records.length, original.n_points);
+
+  const picker = definitions.get('pick_plot_points');
+  const manual = await picker.execute({
+    calibration: fixtureCalibration(),
+    series: original.series.map(item => ({ name: item.name, points: item.points.map(point => point.pixel) })),
+    include_extraction_result: true,
+  });
+  assert.equal(manual.extraction_result.method, 'manual_points');
+  assert.deepEqual(manual.extraction_result.records, common.records);
+  assert.deepEqual(common.records[0], {
+    series: original.series[0].name,
+    values: { x: original.series[0].points[0].x, y: original.series[0].points[0].y },
+    source_geometry: { type: 'point', coordinates: original.series[0].points[0].pixel },
+    quality: 'unassessed',
+  });
+  assert.deepEqual(manual.extraction_result.calibration, common.calibration);
+
+  const empty = await tool.execute({ ...args, min_radius: 100, include_extraction_result: true });
+  assert.equal(empty.extraction_result.quality, 'review');
+  assert.deepEqual(empty.extraction_result.records, []);
+  assert.deepEqual(empty.extraction_result.warnings, empty.warnings);
+});

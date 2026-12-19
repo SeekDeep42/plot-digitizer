@@ -13,6 +13,7 @@
     "index.js",
     "image.js",
     "chart-types.js",
+    "extraction-result.js",
     "calibration.js",
     "picking.js",
     "markers.js",
